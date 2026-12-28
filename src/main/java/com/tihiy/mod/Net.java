@@ -23,6 +23,34 @@ public class Net {
                             DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> GenderScreen.open()));
                     ctx.get().setPacketHandled(true);
                 });
+        CHANNEL.registerMessage(1, Hud.class,
+                (msg, buf) -> { buf.writeUtf(msg.goal()); buf.writeInt(msg.x()); buf.writeInt(msg.z()); },
+                buf -> new Hud(buf.readUtf(), buf.readInt(), buf.readInt()),
+                (msg, ctx) -> {
+                    ctx.get().enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
+                            () -> () -> ClientHud.update(msg.goal(), msg.x(), msg.z())));
+                    ctx.get().setPacketHandled(true);
+                });
+        CHANNEL.registerMessage(2, Intro.class,
+                (msg, buf) -> buf.writeBoolean(msg.male()),
+                buf -> new Intro(buf.readBoolean()),
+                (msg, ctx) -> {
+                    ctx.get().enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
+                            () -> () -> IntroScreen.open(msg.male())));
+                    ctx.get().setPacketHandled(true);
+                });
+    }
+
+    public record Hud(String goal, int x, int z) {}
+
+    public record Intro(boolean male) {}
+
+    public static void hud(ServerPlayer player, String goal, int x, int z) {
+        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new Hud(goal, x, z));
+    }
+
+    public static void intro(ServerPlayer player, boolean male) {
+        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new Intro(male));
     }
 
     public static void openGender(ServerPlayer player) {

@@ -17,6 +17,12 @@ public class ClientSetup {
         event.registerEntityRenderer(TihiyMod.TIHIY.get(), Renderer::new);
     }
 
+    @SubscribeEvent
+    public static void overlays(net.minecraftforge.client.event.RegisterGuiOverlaysEvent event) {
+        event.registerAboveAll("goal_map", (gui, graphics, partialTick, width, height) ->
+                ClientHud.render(graphics, width));
+    }
+
     static class Renderer extends HumanoidMobRenderer<TihiyEntity, PlayerModel<TihiyEntity>> {
         private static final ResourceLocation TEXTURE =
                 new ResourceLocation(TihiyMod.ID, "textures/entity/tihiy.png");

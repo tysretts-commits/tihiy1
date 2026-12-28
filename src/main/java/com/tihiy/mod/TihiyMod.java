@@ -22,9 +22,16 @@ public class TihiyMod {
             () -> EntityType.Builder.of(TihiyEntity::new, MobCategory.MONSTER)
                     .sized(0.6F, 1.95F).clientTrackingRange(10).build("tihiy"));
 
+    public static final DeferredRegister<net.minecraft.world.item.Item> ITEMS =
+            DeferredRegister.create(ForgeRegistries.ITEMS, ID);
+
+    public static final RegistryObject<net.minecraft.world.item.Item> PHONE = ITEMS.register("phone",
+            () -> new net.minecraft.world.item.Item(new net.minecraft.world.item.Item.Properties().stacksTo(1)));
+
     public TihiyMod() {
         IEventBus bus = FMLJavaModLoadingContext.get().getModEventBus();
         ENTITIES.register(bus);
+        ITEMS.register(bus);
         bus.addListener(this::attributes);
         Net.register();
         MinecraftForge.EVENT_BUS.register(Story.class);

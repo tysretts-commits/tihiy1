@@ -13,9 +13,16 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.GameRules;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.block.LightBlock;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.event.TickEvent;
@@ -64,7 +71,9 @@ public class Story {
         LiteralArgumentBuilder<CommandSourceStack> gender = Commands.literal("gender");
         for (String value : new String[]{"female", "male"}) {
             gender.then(Commands.literal(value).executes(c -> {
-                data(c.getSource().getPlayerOrException()).putString("gender", value);
+                ServerPlayer p = c.getSource().getPlayerOrException();
+                data(p).putString("gender", value);
+                if (!data(p).contains("village")) start(p);
                 return 1;
             }));
         }
@@ -133,30 +142,91 @@ public class Story {
         TihiyEntity old = find(p);
         if (old != null) old.discard();
         d.remove("tihiy");
+        if (!d.getBoolean("prologue")) d.putLong("village", p.blockPosition().asLong());
+        d.putBoolean("prologue", true);
+        d.putBoolean("inside", false);
         d.putInt("stage", HOUSE);
         d.putInt("love", 0);
         d.putBoolean("hate", false);
-        d.putLong("village", p.blockPosition().asLong());
 
         ServerLevel level = p.serverLevel();
-        BlockPos base = ground(level, p.getBlockX() + 60, p.getBlockZ());
-        for (int x = -4; x <= 4; x++) {
-            for (int z = -4; z <= 4; z++) {
-                for (int y = -1; y <= 4; y++) {
-                    boolean wall = Math.abs(x) == 4 || Math.abs(z) == 4;
-                    boolean door = x == -4 && z == 0 && y < 2 && y >= 0;
-                    var block = Blocks.AIR.defaultBlockState();
-                    if (y == -1) block = Blocks.SPRUCE_PLANKS.defaultBlockState();
-                    else if (y == 4) block = Blocks.DARK_OAK_PLANKS.defaultBlockState();
-                    else if (wall && !door) block = Blocks.MOSSY_COBBLESTONE.defaultBlockState();
-                    else if (y == 3 && Math.abs(x) == 3 && Math.abs(z) == 3) block = Blocks.COBWEB.defaultBlockState();
-                    level.setBlockAndUpdate(base.offset(x, y, z), block);
-                }
-            }
+        Prologue.build(level);
+        level.setDayTime(18000);
+        level.getGameRules().getRule(GameRules.RULE_DAYLIGHT).set(false, level.getServer());
+        level.getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, level.getServer());
+
+        BlockPos o = Prologue.ORIGIN;
+        p.teleportTo(level, o.getX() + 0.5, o.getY(), o.getZ() + 0.5, -90, 0);
+        p.setGameMode(GameType.ADVENTURE);
+        if (!p.getInventory().contains(new ItemStack(TihiyMod.PHONE.get()))) {
+            p.getInventory().add(new ItemStack(TihiyMod.PHONE.get()));
         }
-        place(p, base.offset(2, 0, 0));
-        p.sendSystemMessage(text("Говорят, в заброшенном доме к востоку кто-то есть... (X: "
-                + base.getX() + ", Z: " + base.getZ() + ")"));
+        place(p, o.offset(100, 5, -10)).setNoAi(true);
+        Net.intro(p, d.getString("gender").equals("male"));
+    }
+
+    private static void finishPrologue(ServerPlayer p) {
+        CompoundTag d = data(p);
+        ServerLevel level = p.serverLevel();
+        TihiyEntity t = find(p);
+        if (t != null) t.discard();
+        d.remove("tihiy");
+        d.putBoolean("prologue", false);
+        d.putInt("stage", STALK);
+        d.putLong("since", level.getGameTime());
+        level.setDayTime(1000);
+        level.getGameRules().getRule(GameRules.RULE_DAYLIGHT).set(true, level.getServer());
+        level.getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(true, level.getServer());
+        BlockPos v = BlockPos.of(d.getLong("village"));
+        p.teleportTo(level, v.getX() + 0.5, v.getY(), v.getZ() + 0.5, 0, 0);
+        p.setGameMode(GameType.SURVIVAL);
+        p.getInventory().add(new ItemStack(Items.TORCH, 16));
+        p.getInventory().add(new ItemStack(Items.BREAD, 8));
+        p.sendSystemMessage(text("Вы " + g(p, "добежала", "добежал") + " до остановки и вернулись домой. Пока что он не подойдёт."));
+    }
+
+    @SubscribeEvent
+    public static void respawn(PlayerEvent.PlayerRespawnEvent event) {
+        if (event.getEntity() instanceof ServerPlayer p && data(p).getBoolean("prologue")) start(p);
+    }
+
+    private static void flashlight(ServerPlayer p) {
+        CompoundTag d = data(p);
+        ServerLevel level = p.serverLevel();
+        BlockPos target = null;
+        if (p.getMainHandItem().is(TihiyMod.PHONE.get()) || p.getOffhandItem().is(TihiyMod.PHONE.get())) {
+            HitResult hit = p.pick(9, 1, false);
+            BlockPos pos = hit instanceof BlockHitResult b && hit.getType() == HitResult.Type.BLOCK
+                    ? b.getBlockPos().relative(b.getDirection())
+                    : BlockPos.containing(hit.getLocation());
+            var state = level.getBlockState(pos);
+            if (state.isAir() || state.is(Blocks.LIGHT)) target = pos;
+        }
+        if (d.contains("light")) {
+            BlockPos last = BlockPos.of(d.getLong("light"));
+            if (!last.equals(target) && level.getBlockState(last).is(Blocks.LIGHT)) {
+                level.setBlock(last, Blocks.AIR.defaultBlockState(), 3);
+            }
+            d.remove("light");
+        }
+        if (target != null) {
+            level.setBlock(target, Blocks.LIGHT.defaultBlockState().setValue(LightBlock.LEVEL, 14), 3);
+            d.putLong("light", target.asLong());
+        }
+    }
+
+    private static void hud(ServerPlayer p, CompoundTag d) {
+        BlockPos o = Prologue.ORIGIN;
+        if (!d.getBoolean("prologue")) {
+            BlockPos v = BlockPos.of(d.getLong("village"));
+            Net.hud(p, "Выжить и не уходить далеко в лес", v.getX(), v.getZ());
+        } else if (d.getInt("stage") == CHASE) {
+            Net.hud(p, "Бежать к остановке!", o.getX(), o.getZ());
+        } else {
+            if (p.getX() > o.getX() + 82.5) d.putBoolean("inside", true);
+            Net.hud(p, d.getBoolean("inside") ? "Исследовать заброшку" : "Дойти до заброшки",
+                    o.getX() + (d.getBoolean("inside") ? 95 : 82), o.getZ());
+        }
     }
 
     @SubscribeEvent
@@ -164,19 +234,21 @@ public class Story {
         if (event.phase != TickEvent.Phase.END || !(event.player instanceof ServerPlayer p)) return;
         CompoundTag d = data(p);
         if (!d.contains("village") || p.level().dimension() != Level.OVERWORLD || !p.isAlive()) return;
+        if (p.tickCount % 2 == 0) flashlight(p);
+        if (p.tickCount % 10 == 0) hud(p, d);
         int stage = d.getInt("stage");
         TihiyEntity t = find(p);
 
-        if (stage == HOUSE && t != null && p.distanceToSqr(t) < 36 && p.hasLineOfSight(t)) {
+        if (stage == HOUSE && t != null && p.distanceToSqr(t) < 64 && p.hasLineOfSight(t)) {
             d.putInt("stage", CHASE);
-            p.sendSystemMessage(text("Ваши взгляды встретились. БЕГИТЕ В ДЕРЕВНЮ!"));
+            t.setNoAi(false);
+            p.sendSystemMessage(text("Ваши взгляды встретились. БЕГИТЕ!"));
         } else if (stage == CHASE) {
-            if (inVillage(p, d)) {
-                d.putInt("stage", STALK);
-                d.putLong("since", p.level().getGameTime());
-                p.sendSystemMessage(text("Вы " + g(p, "добежала", "добежал") + ". Пока что он не подойдёт."));
+            BlockPos o = Prologue.ORIGIN;
+            if (p.getX() < o.getX() + 4) {
+                finishPrologue(p);
             } else if (p.tickCount % 10 == 0) {
-                guide(p, BlockPos.of(d.getLong("village")));
+                guide(p, o);
             }
         } else if (stage == STALK && p.tickCount % 600 == 0 && !inVillage(p, d)) {
             if (p.level().getGameTime() - d.getLong("since") > 24000) {
@@ -201,7 +273,7 @@ public class Story {
             p.serverLevel().sendParticles(p, ParticleTypes.END_ROD, true,
                     p.getX() + dir.x * i, p.getY() + 1, p.getZ() + dir.z * i, 2, 0, 0, 0, 0);
         }
-        p.displayClientMessage(text("До деревни: " + (int) to.length() + " бл."), true);
+        p.displayClientMessage(text("До остановки: " + (int) to.length() + " бл."), true);
     }
 
     private static void trap(ServerPlayer p) {
