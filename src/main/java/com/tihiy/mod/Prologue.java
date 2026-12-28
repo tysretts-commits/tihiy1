@@ -237,6 +237,10 @@ public class Prologue {
         deco(97, 0, 3, Furniture.BLOOD, Direction.WEST);
     }
 
+    private static void deco(int x, int y, int z, RegistryObject<Block> block, Direction facing) {
+        set(x, y, z, block.get().defaultBlockState().setValue(HorizontalDirectionalBlock.FACING, facing));
+    }
+
     /** Мелкие вещи вдоль стен, не загораживая двери. */
     private static void clutter(Random rnd, int x1, int x2, int y, int z1, int z2) {
         BlockState[] things = {Blocks.COBWEB.defaultBlockState(), Blocks.CANDLE.defaultBlockState(),
