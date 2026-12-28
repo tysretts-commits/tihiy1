@@ -40,11 +40,11 @@ public class Net {
                     ctx.get().setPacketHandled(true);
                 });
         CHANNEL.registerMessage(3, Scene.class,
-                (msg, buf) -> buf.writeInt(msg.ticks()),
+                (msg, buf) -> buf.writeInt(msg.type()),
                 buf -> new Scene(buf.readInt()),
                 (msg, ctx) -> {
                     ctx.get().enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
-                            () -> () -> ClientEvents.startScene(msg.ticks())));
+                            () -> () -> ClientEvents.startScene(msg.type())));
                     ctx.get().setPacketHandled(true);
                 });
     }
@@ -53,10 +53,10 @@ public class Net {
 
     public record Intro(boolean male, boolean morning) {}
 
-    public record Scene(int ticks) {}
+    public record Scene(int type) {}
 
-    public static void scene(ServerPlayer player, int ticks) {
-        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new Scene(ticks));
+    public static void scene(ServerPlayer player, int type) {
+        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new Scene(type));
     }
 
     public static void hud(ServerPlayer player, String goal, int x, int z) {

@@ -3,7 +3,7 @@ loaderVersion="[47,)"
 license="All Rights Reserved"
 [[mods]]
 modId="tihiy"
-version="0.4.0"
+version="0.6.0"
 displayName="Не отводи взгляд"
 description="Хоррор о Тихом"
 [[dependencies.tihiy]]

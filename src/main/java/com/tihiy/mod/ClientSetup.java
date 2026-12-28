@@ -29,6 +29,21 @@ public class ClientSetup {
 
         Renderer(EntityRendererProvider.Context ctx) {
             super(ctx, new TihiyModel(ctx.bakeLayer(ModelLayers.PLAYER)), 0.5F);
+            addLayer(new Eyes(this));
+        }
+
+        static class Eyes extends net.minecraft.client.renderer.entity.layers.EyesLayer<TihiyEntity, PlayerModel<TihiyEntity>> {
+            private static final net.minecraft.client.renderer.RenderType TYPE = net.minecraft.client.renderer.RenderType
+                    .eyes(new ResourceLocation(TihiyMod.ID, "textures/entity/tihiy_eyes.png"));
+
+            Eyes(net.minecraft.client.renderer.entity.RenderLayerParent<TihiyEntity, PlayerModel<TihiyEntity>> parent) {
+                super(parent);
+            }
+
+            @Override
+            public net.minecraft.client.renderer.RenderType renderType() {
+                return TYPE;
+            }
         }
 
         @Override

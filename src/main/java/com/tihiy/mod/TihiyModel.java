@@ -19,9 +19,13 @@ public class TihiyModel extends PlayerModel<TihiyEntity> {
             rightArm.xRot = -0.9F + Mth.sin(age * 0.6F) * 0.45F;
             leftArm.xRot = -0.8F;
         } else if (anim == 3) {
-            rightArm.xRot = -1.55F;
-            rightArm.yRot = -0.3F - Mth.sin(age * 0.12F) * 0.7F;
-            head.zRot = 0.2F;
+            // замах к одному уху, медленный разрез к другому, пауза
+            float phase = (age % 50) / 50F;
+            float cut = Mth.clamp((phase - 0.2F) / 0.45F, 0, 1);
+            rightArm.xRot = -1.65F;
+            rightArm.yRot = 0.15F - 1.15F * cut;
+            head.xRot = -0.15F;
+            head.zRot = 0.35F * cut;
         }
         hat.copyFrom(head);
         rightSleeve.copyFrom(rightArm);
