@@ -1,0 +1,1 @@
+{"render_type": "minecraft:cutout", "textures": {"a": "tihiy:block/footprints", "particle": "tihiy:block/footprints"}, "elements": [{"from": [0, 0.1, 0], "to": [16, 0.2, 16], "faces": {"up": {"texture": "#a"}}}]}

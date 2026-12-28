@@ -7,6 +7,8 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
 public class GenderScreen extends Screen {
+    private boolean waiting;
+
     private GenderScreen() {
         super(Component.literal("Выберите пол персонажа"));
     }
@@ -24,14 +26,16 @@ public class GenderScreen extends Screen {
     private void addChoice(String label, String value, int x) {
         addRenderableWidget(Button.builder(Component.literal(label), b -> {
             minecraft.player.connection.sendCommand("tihiy gender " + value);
-            onClose();
+            waiting = true;
+            clearWidgets();
         }).bounds(x, height / 2, 100, 20).build());
     }
 
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-        renderBackground(g);
-        g.drawCenteredString(font, title, width / 2, height / 2 - 30, 0xFFFFFF);
+        g.fill(0, 0, width, height, 0xFF000000);
+        g.drawCenteredString(font, waiting ? Component.literal("Ночь опускается...") : title,
+                width / 2, height / 2 - 30, 0xFFFFFF);
         super.render(g, mouseX, mouseY, partialTick);
     }
 

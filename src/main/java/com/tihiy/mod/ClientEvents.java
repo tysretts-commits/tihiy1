@@ -9,6 +9,8 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
 import net.minecraftforge.client.event.ScreenEvent;
+import net.minecraftforge.client.event.MovementInputUpdateEvent;
+import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
@@ -22,15 +24,36 @@ public class ClientEvents {
         if (!(mc.hitResult instanceof BlockHitResult hit) || hit.getType() != HitResult.Type.BLOCK) return;
         Block block = mc.level.getBlockState(hit.getBlockPos()).getBlock();
         if (block instanceof DoorBlock || block instanceof ChestBlock
-                || block instanceof BarrelBlock || block instanceof LecternBlock) {
+                || block instanceof BarrelBlock || block instanceof LecternBlock
+                || block instanceof Furniture.Piece) {
             event.setCanceled(true);
             mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND, hit);
             mc.player.swing(InteractionHand.MAIN_HAND);
         }
     }
 
+    static int scene;
+
+    public static void startScene(int ticks) {
+        scene = ticks;
+    }
+
+    @SubscribeEvent
+    public static void sceneTick(TickEvent.ClientTickEvent event) {
+        if (event.phase == TickEvent.Phase.END && scene > 0 && !Minecraft.getInstance().isPaused()) scene--;
+    }
+
+    @SubscribeEvent
+    public static void freeze(MovementInputUpdateEvent event) {
+        if (scene <= 0) return;
+        event.getInput().forwardImpulse = 0;
+        event.getInput().leftImpulse = 0;
+        event.getInput().jumping = false;
+    }
+
     @SubscribeEvent
     public static void leave(ClientPlayerNetworkEvent.LoggingOut event) {
         ClientHud.clear();
+        scene = 0;
     }
 }

@@ -1,6 +1,10 @@
 package com.tihiy.mod;
 
 import java.util.UUID;
+import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.network.syncher.EntityDataSerializers;
+import net.minecraft.network.syncher.SynchedEntityData;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
@@ -21,7 +25,25 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 
 public class TihiyEntity extends Monster {
+    /** 0 обычный, 1 режет, 2 оборачивается, 3 угрожает. */
+    private static final EntityDataAccessor<Integer> ANIM =
+            SynchedEntityData.defineId(TihiyEntity.class, EntityDataSerializers.INT);
     private UUID owner;
+
+    @Override
+    protected void defineSynchedData() {
+        super.defineSynchedData();
+        entityData.define(ANIM, 0);
+    }
+
+    public int getAnim() {
+        return entityData.get(ANIM);
+    }
+
+    public void setAnim(int anim) {
+        entityData.set(ANIM, anim);
+        setItemSlot(EquipmentSlot.MAINHAND, anim == 0 ? ItemStack.EMPTY : new ItemStack(Items.IRON_SWORD));
+    }
 
     public TihiyEntity(EntityType<? extends TihiyEntity> type, Level level) {
         super(type, level);

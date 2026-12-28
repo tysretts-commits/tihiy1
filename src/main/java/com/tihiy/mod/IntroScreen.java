@@ -9,9 +9,13 @@ public class IntroScreen extends Screen {
     private final String[] lines;
     private int ticks;
 
-    private IntroScreen(boolean male) {
+    private IntroScreen(boolean male, boolean morning) {
         super(Component.literal("Предыстория"));
-        lines = new String[]{
+        lines = morning ? new String[]{
+            "Утро.",
+            "Ты дома. Дверь заперта.",
+            "Но это лицо не выходит из головы."
+        } : new String[]{
             "Деревня Сосновка. Почти полночь.",
             "В лесу стоит дом, о котором здесь не говорят.",
             "Друзья сказали, что ты не решишься туда пойти.",
@@ -21,8 +25,8 @@ public class IntroScreen extends Screen {
         };
     }
 
-    public static void open(boolean male) {
-        Minecraft.getInstance().setScreen(new IntroScreen(male));
+    public static void open(boolean male, boolean morning) {
+        Minecraft.getInstance().setScreen(new IntroScreen(male, morning));
     }
 
     @Override

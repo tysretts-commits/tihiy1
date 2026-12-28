@@ -29,6 +29,7 @@ public class TihiyMod {
             () -> new net.minecraft.world.item.Item(new net.minecraft.world.item.Item.Properties().stacksTo(1)));
 
     public TihiyMod() {
+        Furniture.BLOCKS.register(FMLJavaModLoadingContext.get().getModEventBus());
         IEventBus bus = FMLJavaModLoadingContext.get().getModEventBus();
         ENTITIES.register(bus);
         ITEMS.register(bus);

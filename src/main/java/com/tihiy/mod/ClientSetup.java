@@ -20,7 +20,7 @@ public class ClientSetup {
     @SubscribeEvent
     public static void overlays(net.minecraftforge.client.event.RegisterGuiOverlaysEvent event) {
         event.registerAboveAll("goal_map", (gui, graphics, partialTick, width, height) ->
-                ClientHud.render(graphics, width));
+                ClientHud.render(graphics, width, height));
     }
 
     static class Renderer extends HumanoidMobRenderer<TihiyEntity, PlayerModel<TihiyEntity>> {
@@ -28,7 +28,7 @@ public class ClientSetup {
                 new ResourceLocation(TihiyMod.ID, "textures/entity/tihiy.png");
 
         Renderer(EntityRendererProvider.Context ctx) {
-            super(ctx, new PlayerModel<>(ctx.bakeLayer(ModelLayers.PLAYER), false), 0.5F);
+            super(ctx, new TihiyModel(ctx.bakeLayer(ModelLayers.PLAYER)), 0.5F);
         }
 
         @Override

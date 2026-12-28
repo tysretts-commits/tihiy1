@@ -19,6 +19,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.GameRules;
+import net.minecraft.util.Mth;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.LightBlock;
 import net.minecraft.world.phys.BlockHitResult;
@@ -31,7 +32,7 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 
 public class Story {
     public static final int HOUSE = 0, CHASE = 1, STALK = 2, TRAPPED = 3,
-            AFTER_TRAP = 4, VISIT = 5, TOGETHER = 6;
+            AFTER_TRAP = 4, VISIT = 5, TOGETHER = 6, MEET = 7, THREAT = 8;
     private static final int SAFE_RADIUS = 32;
 
     public static CompoundTag data(Player p) {
@@ -161,8 +162,11 @@ public class Story {
         if (!p.getInventory().contains(new ItemStack(TihiyMod.PHONE.get()))) {
             p.getInventory().add(new ItemStack(TihiyMod.PHONE.get()));
         }
-        place(p, o.offset(100, 5, -10)).setNoAi(true);
-        Net.intro(p, d.getString("gender").equals("male"));
+        TihiyEntity t = place(p, o.offset(101, 5, -11));
+        t.setNoAi(true);
+        t.setAnim(1);
+        face(t, o.getX() + 100.5, o.getZ() - 10.5);
+        Net.intro(p, d.getString("gender").equals("male"), false);
     }
 
     private static void finishPrologue(ServerPlayer p) {
@@ -182,12 +186,56 @@ public class Story {
         p.setGameMode(GameType.SURVIVAL);
         p.getInventory().add(new ItemStack(Items.TORCH, 16));
         p.getInventory().add(new ItemStack(Items.BREAD, 8));
-        p.sendSystemMessage(text("Вы " + g(p, "добежала", "добежал") + " до остановки и вернулись домой. Пока что он не подойдёт."));
+        Net.intro(p, d.getString("gender").equals("male"), true);
     }
 
     @SubscribeEvent
     public static void respawn(PlayerEvent.PlayerRespawnEvent event) {
         if (event.getEntity() instanceof ServerPlayer p && data(p).getBoolean("prologue")) start(p);
+    }
+
+    private static void face(TihiyEntity t, double x, double z) {
+        float yaw = (float) Math.toDegrees(Math.atan2(z - t.getZ(), x - t.getX())) - 90;
+        t.setYRot(yaw);
+        t.setYBodyRot(yaw);
+        t.setYHeadRot(yaw);
+    }
+
+    private static void lookAt(ServerPlayer p, double x, double y, double z) {
+        double dx = x - p.getX(), dy = y - p.getEyeY(), dz = z - p.getZ();
+        float yaw = (float) Math.toDegrees(Math.atan2(dz, dx)) - 90;
+        float pitch = (float) -Math.toDegrees(Math.atan2(dy, Math.sqrt(dx * dx + dz * dz)));
+        p.teleportTo(p.serverLevel(), p.getX(), p.getY(), p.getZ(), yaw, pitch);
+    }
+
+    /** Режет, поворачивает голову, встаёт, бросается. */
+    private static void meet(ServerPlayer p, CompoundTag d, TihiyEntity t) {
+        if (t == null) return;
+        int n = d.getInt("scene") + 1;
+        d.putInt("scene", n);
+        float toPlayer = (float) Math.toDegrees(Math.atan2(p.getZ() - t.getZ(), p.getX() - t.getX())) - 90;
+        if (n >= 40 && n < 65) {
+            t.setAnim(2);
+            t.setYHeadRot(t.getYHeadRot() + Mth.wrapDegrees(toPlayer - t.getYHeadRot()) * 0.15F);
+        } else if (n == 65) {
+            face(t, p.getX(), p.getZ());
+            t.setAnim(0);
+        } else if (n >= 90) {
+            d.putInt("stage", CHASE);
+            t.setNoAi(false);
+        }
+    }
+
+    private static void threat(ServerPlayer p, CompoundTag d) {
+        BlockPos o = Prologue.ORIGIN;
+        TihiyEntity t = place(p, o.offset(-20, 0, 0));
+        t.setNoAi(true);
+        t.setAnim(3);
+        face(t, p.getX(), p.getZ());
+        d.putInt("stage", THREAT);
+        d.putInt("scene", 0);
+        lookAt(p, t.getX(), t.getY() + 1.5, t.getZ());
+        Net.scene(p, 120);
     }
 
     private static void flashlight(ServerPlayer p) {
@@ -221,7 +269,7 @@ public class Story {
             BlockPos v = BlockPos.of(d.getLong("village"));
             Net.hud(p, "Выжить и не уходить далеко в лес", v.getX(), v.getZ());
         } else if (d.getInt("stage") == CHASE) {
-            Net.hud(p, "Бежать к остановке!", o.getX(), o.getZ());
+            Net.hud(p, "Бежать в деревню!", o.getX() - 32, o.getZ());
         } else {
             if (p.getX() > o.getX() + 82.5) d.putBoolean("inside", true);
             Net.hud(p, d.getBoolean("inside") ? "Исследовать заброшку" : "Дойти до заброшки",
@@ -239,16 +287,27 @@ public class Story {
         int stage = d.getInt("stage");
         TihiyEntity t = find(p);
 
-        if (stage == HOUSE && t != null && p.distanceToSqr(t) < 64 && p.hasLineOfSight(t)) {
-            d.putInt("stage", CHASE);
-            t.setNoAi(false);
-            p.sendSystemMessage(text("Ваши взгляды встретились. БЕГИТЕ!"));
+        if (stage == HOUSE && t != null && p.distanceToSqr(t) < 81 && p.hasLineOfSight(t)) {
+            d.putInt("stage", MEET);
+            d.putInt("scene", 0);
+            lookAt(p, t.getX(), t.getY() + 1.4, t.getZ());
+            Net.scene(p, 90);
+        } else if (stage == MEET) {
+            meet(p, d, t);
+        } else if (stage == THREAT) {
+            int n = d.getInt("scene") + 1;
+            d.putInt("scene", n);
+            if (n >= 120) finishPrologue(p);
         } else if (stage == CHASE) {
             BlockPos o = Prologue.ORIGIN;
-            if (p.getX() < o.getX() + 4) {
-                finishPrologue(p);
+            if (p.getX() < o.getX() - 28) {
+                threat(p, d);
             } else if (p.tickCount % 10 == 0) {
-                guide(p, o);
+                guide(p, o.offset(-32, 0, 0));
+            }
+            // вне дома он не отстаёт
+            if (t != null && p.tickCount % 40 == 0 && p.getX() < o.getX() + 75 && p.distanceToSqr(t) > 24 * 24) {
+                t.teleportTo(p.getX() + 16, o.getY(), o.getZ() + 0.5);
             }
         } else if (stage == STALK && p.tickCount % 600 == 0 && !inVillage(p, d)) {
             if (p.level().getGameTime() - d.getLong("since") > 24000) {
@@ -273,7 +332,7 @@ public class Story {
             p.serverLevel().sendParticles(p, ParticleTypes.END_ROD, true,
                     p.getX() + dir.x * i, p.getY() + 1, p.getZ() + dir.z * i, 2, 0, 0, 0, 0);
         }
-        p.displayClientMessage(text("До остановки: " + (int) to.length() + " бл."), true);
+        p.displayClientMessage(text("До деревни: " + (int) to.length() + " бл."), true);
     }
 
     private static void trap(ServerPlayer p) {

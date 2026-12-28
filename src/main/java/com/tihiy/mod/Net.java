@@ -32,25 +32,39 @@ public class Net {
                     ctx.get().setPacketHandled(true);
                 });
         CHANNEL.registerMessage(2, Intro.class,
-                (msg, buf) -> buf.writeBoolean(msg.male()),
-                buf -> new Intro(buf.readBoolean()),
+                (msg, buf) -> { buf.writeBoolean(msg.male()); buf.writeBoolean(msg.morning()); },
+                buf -> new Intro(buf.readBoolean(), buf.readBoolean()),
                 (msg, ctx) -> {
                     ctx.get().enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
-                            () -> () -> IntroScreen.open(msg.male())));
+                            () -> () -> IntroScreen.open(msg.male(), msg.morning())));
+                    ctx.get().setPacketHandled(true);
+                });
+        CHANNEL.registerMessage(3, Scene.class,
+                (msg, buf) -> buf.writeInt(msg.ticks()),
+                buf -> new Scene(buf.readInt()),
+                (msg, ctx) -> {
+                    ctx.get().enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
+                            () -> () -> ClientEvents.startScene(msg.ticks())));
                     ctx.get().setPacketHandled(true);
                 });
     }
 
     public record Hud(String goal, int x, int z) {}
 
-    public record Intro(boolean male) {}
+    public record Intro(boolean male, boolean morning) {}
+
+    public record Scene(int ticks) {}
+
+    public static void scene(ServerPlayer player, int ticks) {
+        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new Scene(ticks));
+    }
 
     public static void hud(ServerPlayer player, String goal, int x, int z) {
         CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new Hud(goal, x, z));
     }
 
-    public static void intro(ServerPlayer player, boolean male) {
-        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new Intro(male));
+    public static void intro(ServerPlayer player, boolean male, boolean morning) {
+        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new Intro(male, morning));
     }
 
     public static void openGender(ServerPlayer player) {
