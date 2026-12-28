@@ -12,6 +12,11 @@ import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.core.particles.DustParticleOptions;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.npc.Villager;
+import org.joml.Vector3f;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
@@ -35,7 +40,7 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 
 public class Story {
     public static final int HOUSE = 0, CHASE = 1, STALK = 2, TRAPPED = 3,
-            AFTER_TRAP = 4, VISIT = 5, TOGETHER = 6, MEET = 7, THREAT = 8;
+            AFTER_TRAP = 4, VISIT = 5, TOGETHER = 6, MEET = 7, THREAT = 8, WAKE = 9;
     private static final int SAFE_RADIUS = 32;
 
     public static CompoundTag data(Player p) {
@@ -77,11 +82,15 @@ public class Story {
             gender.then(Commands.literal(value).executes(c -> {
                 ServerPlayer p = c.getSource().getPlayerOrException();
                 data(p).putString("gender", value);
-                if (!data(p).contains("village")) start(p);
+                if (!data(p).contains("origin")) start(p);
                 return 1;
             }));
         }
         root.then(gender);
+        root.then(Commands.literal("scream").executes(c -> {
+            scream(c.getSource().getPlayerOrException());
+            return 1;
+        }));
         root.then(Commands.literal("start").executes(c -> {
             start(c.getSource().getPlayerOrException());
             return 1;
@@ -128,66 +137,45 @@ public class Story {
         return t;
     }
 
-    private static BlockPos ground(ServerLevel level, int x, int z) {
-        level.getChunk(x >> 4, z >> 4);
-        return new BlockPos(x, level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z), z);
-    }
-
     private static BlockPos near(ServerPlayer p, int distance) {
         Vec3 look = p.getLookAngle().multiply(1, 0, 1).normalize();
-        return ground(p.serverLevel(),
-                (int) Math.floor(p.getX() - look.x * distance),
-                (int) Math.floor(p.getZ() - look.z * distance));
+        int x = (int) Math.floor(p.getX() - look.x * distance);
+        int z = (int) Math.floor(p.getZ() - look.z * distance);
+        return new BlockPos(x, Prologue.ground(p.serverLevel(), x, z), z);
     }
 
     private static void start(ServerPlayer p) {
         if (p.level().dimension() != Level.OVERWORLD) return;
+        ServerLevel level = p.serverLevel();
         CompoundTag d = data(p);
         TihiyEntity old = find(p);
         if (old != null) old.discard();
         d.remove("tihiy");
-        if (!d.getBoolean("prologue")) d.putLong("village", p.blockPosition().asLong());
+        boolean first = !d.contains("origin");
+        if (first) d.putLong("origin", Prologue.choose(level, p.blockPosition()).asLong());
+        Prologue.ORIGIN = BlockPos.of(d.getLong("origin"));
+        BlockPos village = first ? Prologue.villageCenter(level) : BlockPos.of(d.getLong("village"));
+        d.putLong("village", village.asLong());
         d.putBoolean("prologue", true);
         d.putBoolean("inside", false);
         d.putInt("stage", HOUSE);
         d.putInt("love", 0);
         d.putBoolean("hate", false);
 
-        ServerLevel level = p.serverLevel();
-        Prologue.build(level);
+        Prologue.build(level, village, first);
         level.setDayTime(13200);
         level.getGameRules().getRule(GameRules.RULE_DAYLIGHT).set(false, level.getServer());
         level.getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, level.getServer());
 
         BlockPos o = Prologue.ORIGIN;
-        p.teleportTo(level, o.getX() + 0.5, o.getY(), o.getZ() + 0.5, -90, 0);
+        int y = Prologue.ground(level, o.getX(), o.getZ());
+        p.setForcedPose(null);
+        p.teleportTo(level, o.getX() + 0.5, y, o.getZ() + 0.5, -90, 0);
         p.setGameMode(GameType.ADVENTURE);
         if (!p.getInventory().contains(new ItemStack(TihiyMod.PHONE.get()))) {
             p.getInventory().add(new ItemStack(TihiyMod.PHONE.get()));
         }
-        p.setForcedPose(null);
-        Prologue.gate(level, true);
         Net.intro(p, d.getString("gender").equals("male"), false);
-    }
-
-    private static void finishPrologue(ServerPlayer p) {
-        CompoundTag d = data(p);
-        ServerLevel level = p.serverLevel();
-        TihiyEntity t = find(p);
-        if (t != null) t.discard();
-        d.remove("tihiy");
-        d.putBoolean("prologue", false);
-        d.putInt("stage", STALK);
-        d.putLong("since", level.getGameTime());
-        level.setDayTime(1000);
-        level.getGameRules().getRule(GameRules.RULE_DAYLIGHT).set(true, level.getServer());
-        level.getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(true, level.getServer());
-        BlockPos v = BlockPos.of(d.getLong("village"));
-        p.teleportTo(level, v.getX() + 0.5, v.getY(), v.getZ() + 0.5, 0, 0);
-        p.setGameMode(GameType.SURVIVAL);
-        p.getInventory().add(new ItemStack(Items.TORCH, 16));
-        p.getInventory().add(new ItemStack(Items.BREAD, 8));
-        Net.intro(p, d.getString("gender").equals("male"), true);
     }
 
     @SubscribeEvent
@@ -195,82 +183,12 @@ public class Story {
         if (event.getEntity() instanceof ServerPlayer p && data(p).getBoolean("prologue")) start(p);
     }
 
-    private static void face(TihiyEntity t, double x, double z) {
-        float yaw = (float) Math.toDegrees(Math.atan2(z - t.getZ(), x - t.getX())) - 90;
-        t.setYRot(yaw);
-        t.setYBodyRot(yaw);
-        t.setYHeadRot(yaw);
-    }
-
-    private static void lookAt(ServerPlayer p, double x, double y, double z) {
-        double dx = x - p.getX(), dy = y - p.getEyeY(), dz = z - p.getZ();
-        float yaw = (float) Math.toDegrees(Math.atan2(dz, dx)) - 90;
-        float pitch = (float) -Math.toDegrees(Math.atan2(dy, Math.sqrt(dx * dx + dz * dz)));
-        p.teleportTo(p.serverLevel(), p.getX(), p.getY(), p.getZ(), yaw, pitch);
-    }
-
-    /** Режет, оборачивается, бросается в лицо, вы падаете. */
-    private static void meet(ServerPlayer p, CompoundTag d, TihiyEntity t) {
-        if (t == null) {
-            d.putInt("stage", HOUSE);
-            return;
-        }
-        int n = d.getInt("scene") + 1;
-        d.putInt("scene", n);
-        double dx = t.getX() - p.getX(), dz = t.getZ() - p.getZ();
-        double len = Math.max(0.1, Math.sqrt(dx * dx + dz * dz));
-        dx /= len;
-        dz /= len;
-        if (n >= 40 && n < 65) {
-            t.setAnim(2);
-            face(t, p.getX(), p.getZ());
-        } else if (n == 65) {
-            t.setAnim(0);
-        } else if (n > 70 && n <= 82) {
-            double step = Math.max(0.9, len - (len - 0.9) / (83 - n));
-            t.teleportTo(p.getX() + dx * step, p.getY(), p.getZ() + dz * step);
-            face(t, p.getX(), p.getZ());
-        } else if (n == 98) {
-            p.setForcedPose(Pose.SWIMMING);
-            t.teleportTo(p.getX() + dx * 2.2, p.getY(), p.getZ() + dz * 2.2);
-            t.setAnim(3);
-            face(t, p.getX(), p.getZ());
-        } else if (n >= 165) {
-            p.setForcedPose(null);
-            t.setAnim(0);
-            t.teleportTo(p.getX() + dx * 7, p.getY(), p.getZ() + dz * 7);
-            d.putInt("stage", CHASE);
-            d.putInt("scene", 0);
-            Prologue.gate(p.serverLevel(), false);
-        }
-    }
-
-    private static void threat(ServerPlayer p, CompoundTag d) {
-        TihiyEntity t = place(p, Prologue.VILLAGE.offset(18, 0, 0));
-        t.setNoAi(true);
-        t.setAnim(3);
-        face(t, p.getX(), p.getZ());
-        d.putInt("stage", THREAT);
-        d.putInt("scene", 0);
-        Net.scene(p, 2);
-    }
-
-    /** Куда бежать дальше: по тропе через поворот на луг. */
-    private static BlockPos waypoint(ServerPlayer p) {
-        BlockPos o = Prologue.ORIGIN;
-        double x = p.getX() - o.getX(), z = p.getZ() - o.getZ();
-        if (x > 2) return o;
-        if (x > -36 && z > -30) return o.offset(-40, 0, 0);
-        if (z > -52) return o.offset(-40, 0, -60);
-        return Prologue.VILLAGE;
-    }
-
     private static void flashlight(ServerPlayer p) {
         CompoundTag d = data(p);
         ServerLevel level = p.serverLevel();
         BlockPos target = null;
         if (p.getMainHandItem().is(TihiyMod.PHONE.get()) || p.getOffhandItem().is(TihiyMod.PHONE.get())) {
-            HitResult hit = p.pick(9, 1, false);
+            HitResult hit = p.pick(8, 1, false);
             BlockPos pos = hit instanceof BlockHitResult b && hit.getType() == HitResult.Type.BLOCK
                     ? b.getBlockPos().relative(b.getDirection())
                     : BlockPos.containing(hit.getLocation());
@@ -279,9 +197,9 @@ public class Story {
         }
         if (d.contains("light")) {
             BlockPos last = BlockPos.of(d.getLong("light"));
-            if (!last.equals(target) && level.getBlockState(last).is(Blocks.LIGHT)) {
-                level.setBlock(last, Blocks.AIR.defaultBlockState(), 3);
-            }
+            // мелкие сдвиги не пересчитываем: это и давало лаги
+            if (target != null && last.distSqr(target) <= 2) return;
+            if (level.getBlockState(last).is(Blocks.LIGHT)) level.setBlock(last, Blocks.AIR.defaultBlockState(), 3);
             d.remove("light");
         }
         if (target != null) {
@@ -292,61 +210,58 @@ public class Story {
 
     private static void hud(ServerPlayer p, CompoundTag d) {
         BlockPos o = Prologue.ORIGIN;
-        if (!d.getBoolean("prologue")) {
-            BlockPos v = BlockPos.of(d.getLong("village"));
-            Net.hud(p, "Выжить и не уходить далеко в лес", v.getX(), v.getZ());
-        } else if (d.getInt("stage") == CHASE) {
-            Net.hud(p, "Бежать в деревню!", Prologue.VILLAGE.getX(), Prologue.VILLAGE.getZ());
+        long village = d.getLong("village");
+        long house = o.offset(95, 0, -5).asLong();
+        int stage = d.getInt("stage");
+        boolean prologue = d.getBoolean("prologue");
+        String goal;
+        long target = village;
+        boolean gloom = prologue && stage != THREAT && stage != WAKE;
+        if (!prologue) {
+            goal = "Осмотреться в деревне";
+        } else if (stage == CHASE) {
+            goal = "Бежать в деревню!";
         } else {
             if (p.getX() > o.getX() + 82.5) d.putBoolean("inside", true);
-            Net.hud(p, d.getBoolean("inside") ? "Исследовать заброшку" : "Дойти до заброшки",
-                    o.getX() + (d.getBoolean("inside") ? 95 : 82), o.getZ());
+            goal = d.getBoolean("inside") ? "Исследовать заброшку" : "Дойти до заброшки";
+            target = house;
         }
+        Net.hud(p, goal, target, house, village, gloom);
     }
 
     @SubscribeEvent
     public static void tick(TickEvent.PlayerTickEvent event) {
         if (event.phase != TickEvent.Phase.END || !(event.player instanceof ServerPlayer p)) return;
         CompoundTag d = data(p);
-        if (!d.contains("village") || p.level().dimension() != Level.OVERWORLD || !p.isAlive()) return;
-        if (p.tickCount % 2 == 0) flashlight(p);
-        if (p.tickCount % 240 == 0 && d.getBoolean("prologue")) {
+        if (!d.contains("origin") || p.level().dimension() != Level.OVERWORLD || !p.isAlive()) return;
+        Prologue.ORIGIN = BlockPos.of(d.getLong("origin"));
+        if (p.tickCount % 4 == 0) flashlight(p);
+        if (p.tickCount % 20 == 0) hud(p, d);
+        boolean prologue = d.getBoolean("prologue");
+        if (p.tickCount % 240 == 0 && prologue) {
             p.playNotifySound(SoundEvents.AMBIENT_CAVE.value(), SoundSource.AMBIENT, 0.8F, 0.8F);
         }
-        if (p.tickCount % 10 == 0) hud(p, d);
         int stage = d.getInt("stage");
         TihiyEntity t = find(p);
+        BlockPos o = Prologue.ORIGIN;
 
-        if (stage == HOUSE && d.getBoolean("prologue") && Prologue.doorOpen(p.serverLevel())) {
-            TihiyEntity k = place(p, Prologue.ORIGIN.offset(88, 5, -4));
-            k.setNoAi(true);
-            k.setAnim(1);
-            face(k, k.getX(), k.getZ() - 3);
-            d.putInt("stage", MEET);
-            d.putInt("scene", 0);
-            Net.scene(p, 1);
+        if (stage == HOUSE && prologue) {
+            if (Prologue.doorOpen(p.serverLevel())) {
+                meetStart(p, d);
+            } else if (p.getX() < o.getX() + 78 && Math.abs(p.getZ() - o.getZ()) > 14 && p.tickCount % 20 == 0) {
+                p.teleportTo(p.getX(), Prologue.ground(p.serverLevel(), p.getBlockX(), o.getZ()), o.getZ() + 0.5);
+                p.displayClientMessage(text("Лучше не сходить с тропы."), true);
+            }
         } else if (stage == MEET) {
             meet(p, d, t);
+        } else if (stage == CHASE) {
+            chase(p, d, t);
         } else if (stage == THREAT) {
             int n = d.getInt("scene") + 1;
             d.putInt("scene", n);
-            if (n >= 150) finishPrologue(p);
-        } else if (stage == CHASE) {
-            BlockPos o = Prologue.ORIGIN;
-            int n = d.getInt("scene") + 1;
-            d.putInt("scene", n);
-            if (n == 30 && t != null) t.setNoAi(false); // фора
-            if (p.blockPosition().closerThan(Prologue.VILLAGE, 12)) {
-                threat(p, d);
-            } else if (p.tickCount % 10 == 0) {
-                guide(p, waypoint(p));
-            }
-            // вне дома он не отстаёт
-            if (t != null && n > 30 && p.tickCount % 40 == 0 && p.getX() < o.getX() + 75
-                    && p.distanceToSqr(t) > 24 * 24) {
-                Vec3 back = t.position().subtract(p.position()).multiply(1, 0, 1).normalize().scale(18);
-                t.teleportTo(p.getX() + back.x, o.getY(), p.getZ() + back.z);
-            }
+            if (n >= 220) scream(p);
+        } else if (stage == WAKE) {
+            wake(p, d, t);
         } else if (stage == STALK && p.tickCount % 600 == 0 && !inVillage(p, d)) {
             if (p.level().getGameTime() - d.getLong("since") > 24000) {
                 trap(p);
@@ -363,14 +278,180 @@ public class Story {
         }
     }
 
-    private static void guide(ServerPlayer p, BlockPos village) {
-        Vec3 to = new Vec3(village.getX() - p.getX(), 0, village.getZ() - p.getZ());
-        Vec3 dir = to.normalize();
-        for (int i = 2; i <= 8; i += 2) {
-            p.serverLevel().sendParticles(p, ParticleTypes.END_ROD, true,
-                    p.getX() + dir.x * i, p.getY() + 1, p.getZ() + dir.z * i, 2, 0, 0, 0, 0);
+    private static void next(CompoundTag d, int stage) {
+        d.putInt("stage", stage);
+        d.putInt("scene", 0);
+    }
+
+    private static void face(Entity t, double x, double z) {
+        float yaw = (float) Math.toDegrees(Math.atan2(z - t.getZ(), x - t.getX())) - 90;
+        t.setYRot(yaw);
+        t.setYBodyRot(yaw);
+        t.setYHeadRot(yaw);
+    }
+
+    /** Ставит игрока в дверях так, чтобы всю комнату было видно. */
+    private static void meetStart(ServerPlayer p, CompoundTag d) {
+        BlockPos o = Prologue.ORIGIN;
+        p.teleportTo(p.serverLevel(), o.getX() + 88.5, o.getY() + 5, o.getZ() + 0.6, 180, 20);
+        TihiyEntity t = place(p, o.offset(88, 5, -5));
+        t.setNoAi(true);
+        t.setAnim(1);
+        face(t, t.getX(), t.getZ() - 3);
+        next(d, MEET);
+        Net.scene(p, 1);
+    }
+
+    private static void meet(ServerPlayer p, CompoundTag d, TihiyEntity t) {
+        if (t == null) {
+            next(d, HOUSE);
+            return;
         }
-        p.displayClientMessage(text("До деревни: " + (int) to.length() + " бл."), true);
+        int n = d.getInt("scene") + 1;
+        d.putInt("scene", n);
+        ServerLevel level = p.serverLevel();
+        BlockPos o = Prologue.ORIGIN;
+        double dx = t.getX() - p.getX(), dz = t.getZ() - p.getZ();
+        double len = Math.max(0.1, Math.sqrt(dx * dx + dz * dz));
+        dx /= len;
+        dz /= len;
+        if (n < 60 && n % 24 == 18) { // удар ножом
+            level.sendParticles(new DustParticleOptions(new Vector3f(0.45F, 0, 0), 1.4F),
+                    o.getX() + 88.5, o.getY() + 5.4, o.getZ() - 5.5, 25, 0.3, 0.25, 0.3, 0);
+            level.playSound(null, t.blockPosition(), SoundEvents.PLAYER_ATTACK_SWEEP, SoundSource.HOSTILE, 1, 0.6F);
+        } else if (n == 60) {
+            t.setAnim(2);
+        } else if (n == 70) {
+            face(t, p.getX(), p.getZ());
+        } else if (n == 90) {
+            t.setAnim(4);
+        } else if (n == 108) { // нож остаётся в полу
+            t.setItemSlot(EquipmentSlot.MAINHAND, ItemStack.EMPTY);
+            level.setBlock(o.offset(89, 5, -5), Furniture.KNIFE.get().defaultBlockState(), 2);
+            level.playSound(null, t.blockPosition(), SoundEvents.TRIDENT_HIT_GROUND, SoundSource.HOSTILE, 1.5F, 0.8F);
+        } else if (n == 125) {
+            t.setAnim(5);
+        } else if (n > 130 && n <= 142) {
+            double step = Math.max(0.9, len - (len - 0.9) / (143 - n));
+            t.teleportTo(p.getX() + dx * step, p.getY(), p.getZ() + dz * step);
+            face(t, p.getX(), p.getZ());
+            if (n == 138) dropPhone(p);
+        } else if (n == 156) {
+            p.setForcedPose(Pose.SWIMMING);
+            t.teleportTo(p.getX() + dx * 2, p.getY(), p.getZ() + dz * 2);
+        } else if (n >= 210) {
+            p.setForcedPose(null);
+            next(d, CHASE);
+            // небольшая фора: он ещё стоит, а вы уже у двери
+            t.teleportTo(o.getX() + 88.5, o.getY() + 5, o.getZ() - 4.5);
+        }
+    }
+
+    private static void dropPhone(ServerPlayer p) {
+        for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
+            if (p.getInventory().getItem(i).is(TihiyMod.PHONE.get())) p.getInventory().setItem(i, ItemStack.EMPTY);
+        }
+        ItemEntity phone = new ItemEntity(p.serverLevel(), p.getX(), p.getEyeY() - 0.2, p.getZ(),
+                new ItemStack(TihiyMod.PHONE.get()));
+        phone.setDeltaMovement(0.18, 0.25, 0.05);
+        phone.setNeverPickUp();
+        p.serverLevel().addFreshEntity(phone);
+        p.playNotifySound(SoundEvents.ITEM_FRAME_BREAK, SoundSource.PLAYERS, 1, 0.7F);
+    }
+
+    private static void chase(ServerPlayer p, CompoundTag d, TihiyEntity t) {
+        BlockPos o = Prologue.ORIGIN;
+        BlockPos village = BlockPos.of(d.getLong("village"));
+        int n = d.getInt("scene") + 1;
+        d.putInt("scene", n);
+        if (n == 40 && t != null) t.setNoAi(false);
+        double vx = p.getX() - village.getX(), vz = p.getZ() - village.getZ();
+        if (vx * vx + vz * vz < 22 * 22) {
+            threat(p, d);
+            return;
+        }
+        if (p.tickCount % 10 == 0) guide(p, waypoint(p, village));
+        boolean outside = p.getX() < o.getX() + 78;
+        if (outside && n > 40 && p.tickCount % 40 == 0 && (t == null || p.distanceToSqr(t) > 24 * 24)) {
+            Vec3 back = new Vec3(p.getX() - village.getX(), 0, p.getZ() - village.getZ()).normalize().scale(16);
+            int x = (int) Math.floor(p.getX() + back.x), z = (int) Math.floor(p.getZ() + back.z);
+            TihiyEntity k = place(p, new BlockPos(x, Prologue.ground(p.serverLevel(), x, z), z));
+            k.setAnim(5);
+        }
+    }
+
+    private static BlockPos waypoint(ServerPlayer p, BlockPos village) {
+        BlockPos o = Prologue.ORIGIN;
+        double x = p.getX() - o.getX(), z = p.getZ() - o.getZ();
+        if (x > 2) return o;
+        if (x > -36 && z > -30) return o.offset(-40, 0, 0);
+        if (z > -52) return o.offset(-40, 0, -60);
+        return village;
+    }
+
+    /** Утро. Он стоит у края деревни и проводит топором по горлу. */
+    private static void threat(ServerPlayer p, CompoundTag d) {
+        ServerLevel level = p.serverLevel();
+        level.setDayTime(500);
+        BlockPos village = BlockPos.of(d.getLong("village"));
+        Vec3 out = new Vec3(p.getX() - village.getX(), 0, p.getZ() - village.getZ()).normalize().scale(10);
+        int x = (int) Math.floor(p.getX() + out.x), z = (int) Math.floor(p.getZ() + out.z);
+        TihiyEntity t = place(p, new BlockPos(x, Prologue.ground(level, x, z), z));
+        t.setNoAi(true);
+        t.setAnim(3);
+        face(t, p.getX(), p.getZ());
+        next(d, THREAT);
+        Net.scene(p, 2);
+    }
+
+    private static void scream(ServerPlayer p) {
+        CompoundTag d = data(p);
+        if (d.getInt("stage") != THREAT || d.getInt("scene") < 50) return;
+        p.serverLevel().playSound(null, p.blockPosition(), SoundEvents.GHAST_SCREAM, SoundSource.PLAYERS, 1.5F, 1.5F);
+        next(d, WAKE);
+        Net.scene(p, 3);
+    }
+
+    /** Жители сбегаются, его уже нет, вы ложитесь спать. */
+    private static void wake(ServerPlayer p, CompoundTag d, TihiyEntity t) {
+        int n = d.getInt("scene") + 1;
+        d.putInt("scene", n);
+        ServerLevel level = p.serverLevel();
+        var people = level.getEntitiesOfClass(Villager.class, p.getBoundingBox().inflate(50));
+        if (n < 110 && n % 10 == 1) {
+            for (Villager v : people) v.getNavigation().moveTo(p, 0.8);
+        }
+        if (n == 50 && t != null) {
+            t.discard();
+            d.remove("tihiy");
+        }
+        if (n >= 110 && n % 20 == 0) {
+            for (Villager v : people) {
+                face(v, p.getX(), p.getZ());
+                v.setUnhappyCounter(40); // качают головой
+                level.playSound(null, v.blockPosition(), SoundEvents.VILLAGER_NO, SoundSource.NEUTRAL, 0.6F, 1);
+            }
+        }
+        if (n == 260) Net.scene(p, 4);
+        if (n >= 370) {
+            next(d, STALK);
+            d.putBoolean("prologue", false);
+            d.putLong("since", level.getGameTime());
+            level.setDayTime(1000);
+            level.getGameRules().getRule(GameRules.RULE_DAYLIGHT).set(true, level.getServer());
+            level.getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(true, level.getServer());
+            p.setGameMode(GameType.SURVIVAL);
+            p.getInventory().add(new ItemStack(Items.TORCH, 16));
+            p.getInventory().add(new ItemStack(Items.BREAD, 8));
+        }
+    }
+
+    private static void guide(ServerPlayer p, BlockPos point) {
+        Vec3 dir = new Vec3(point.getX() - p.getX(), 0, point.getZ() - p.getZ()).normalize();
+        for (int i = 3; i <= 7; i += 2) {
+            p.serverLevel().sendParticles(p, ParticleTypes.END_ROD, true,
+                    p.getX() + dir.x * i, p.getY() + 1, p.getZ() + dir.z * i, 1, 0, 0, 0, 0);
+        }
     }
 
     private static void trap(ServerPlayer p) {
@@ -389,7 +470,7 @@ public class Story {
         d.putInt("love", 1);
         t.setNoAi(false);
         t.hearts();
-        t.teleportTo(t.getX() + 20, ground(p.serverLevel(), (int) t.getX() + 20, (int) t.getZ()).getY(), t.getZ());
+        t.teleportTo(t.getX() + 20, Prologue.ground(p.serverLevel(), (int) t.getX() + 20, (int) t.getZ()), t.getZ());
         p.sendSystemMessage(text("Он долго смотрит на вас и уходит."));
     }
 

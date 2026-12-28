@@ -42,7 +42,17 @@ public class TihiyEntity extends Monster {
 
     public void setAnim(int anim) {
         entityData.set(ANIM, anim);
-        setItemSlot(EquipmentSlot.MAINHAND, anim == 0 ? ItemStack.EMPTY : new ItemStack(Items.IRON_SWORD));
+        if (anim == 1 || anim == 2 || anim == 4) setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_SWORD));
+        if (anim == 3 || anim == 5) setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_AXE));
+    }
+
+    /** Тик, с которого идёт анимация (на клиенте). */
+    public int animStart;
+
+    @Override
+    public void onSyncedDataUpdated(EntityDataAccessor<?> key) {
+        super.onSyncedDataUpdated(key);
+        if (ANIM.equals(key)) animStart = tickCount;
     }
 
     public TihiyEntity(EntityType<? extends TihiyEntity> type, Level level) {

@@ -1,10 +1,6 @@
 package com.tihiy.mod;
 
 import java.util.Random;
-import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.npc.Villager;
-import net.minecraft.world.phys.AABB;
-import net.minecraftforge.registries.RegistryObject;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
@@ -12,6 +8,9 @@ import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.*;
@@ -19,10 +18,14 @@ import net.minecraft.world.level.block.entity.BaseContainerBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BedPart;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.phys.AABB;
+import net.minecraftforge.registries.RegistryObject;
 
-/** Отдельная локация в небе: остановка, тропа в лесу и двухэтажный дом. */
+/** Тропа, дом и деревня прямо в обычном мире. */
 public class Prologue {
-    public static final BlockPos ORIGIN = new BlockPos(20000, 150, 0);
+    /** Начало тропы; высота равна полу дома. */
+    public static BlockPos ORIGIN = BlockPos.ZERO;
     private static ServerLevel level;
 
     private static void set(int x, int y, int z, BlockState state) {
@@ -33,138 +36,179 @@ public class Prologue {
         set(x, y, z, block.defaultBlockState());
     }
 
-    public static final BlockPos VILLAGE = ORIGIN.offset(-90, 0, -60);
-    private static final int[][] PATH = {{-90, -60}, {-40, -60}, {-40, 0}, {81, 0}};
+    /** Высота земли (без деревьев и травы) в мировых координатах. */
+    public static int ground(ServerLevel world, int x, int z) {
+        world.getChunk(x >> 4, z >> 4);
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos(x,
+                world.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z), z);
+        while (pos.getY() > world.getMinBuildHeight() + 5) {
+            BlockState below = world.getBlockState(pos.below());
+            if (!below.isAir() && !below.is(BlockTags.LOGS) && !below.is(BlockTags.LEAVES)
+                    && !below.canBeReplaced()) break;
+            if (!below.getFluidState().isEmpty()) break;
+            pos.move(Direction.DOWN);
+        }
+        return pos.getY();
+    }
+
+    /** Ищет рядом место поровнее и без воды. */
+    public static BlockPos choose(ServerLevel world, BlockPos from) {
+        int[][] shifts = {{0, 0}, {320, 0}, {0, 320}, {-320, 0}, {0, -320}};
+        int[][] probes = {{0, 0}, {40, 0}, {95, -5}, {-40, 0}, {-40, -60}, {-90, -60}, {-110, -75}, {-70, -45}};
+        BlockPos best = null;
+        int bestScore = Integer.MAX_VALUE;
+        for (int[] s : shifts) {
+            int min = 999, max = -999, water = 0;
+            for (int[] p : probes) {
+                int x = from.getX() + s[0] + p[0], z = from.getZ() + s[1] + p[1];
+                int y = ground(world, x, z);
+                if (!world.getBlockState(new BlockPos(x, y - 1, z)).getFluidState().isEmpty()) water++;
+                min = Math.min(min, y);
+                max = Math.max(max, y);
+            }
+            int score = max - min + water * 12;
+            if (score < bestScore) {
+                bestScore = score;
+                int x = from.getX() + s[0], z = from.getZ() + s[1];
+                best = new BlockPos(x, Math.max(64, ground(world, x + 95, z - 5)), z);
+            }
+            if (bestScore < 7) break;
+        }
+        return best;
+    }
+
+    public static BlockPos villageCenter(ServerLevel world) {
+        int x = ORIGIN.getX() - 90, z = ORIGIN.getZ() - 60;
+        return new BlockPos(x, Math.max(64, ground(world, x, z)), z);
+    }
 
     public static boolean doorOpen(ServerLevel world) {
         BlockState state = world.getBlockState(ORIGIN.offset(88, 5, 2));
         return state.getBlock() instanceof DoorBlock && state.getValue(DoorBlock.OPEN);
     }
 
-    /** Не даёт уйти с начала тропы назад, пока не началась погоня. */
-    public static void gate(ServerLevel world, boolean closed) {
-        for (int y = 0; y <= 4; y++) {
-            for (int z = -1; z <= 1; z++) {
-                world.setBlock(ORIGIN.offset(-2, y, z),
-                        (closed ? Blocks.BARRIER : Blocks.AIR).defaultBlockState(), 2);
-            }
-        }
-    }
-
-    public static void build(ServerLevel target) {
+    public static void build(ServerLevel target, BlockPos village, boolean first) {
         level = target;
         Random rnd = new Random(7);
-        if (!level.getBlockState(ORIGIN.offset(-130, -2, -105)).is(Blocks.BEDROCK)) {
-            terrain(rnd);
+        if (first) {
+            pad(78, 112, -21, 11, 0, 16);
+            int vy = village.getY() - ORIGIN.getY();
+            pad(-122, -62, -86, -36, vy, 12);
+            int start = ground(level, ORIGIN.getX(), ORIGIN.getZ()) - ORIGIN.getY();
+            int turn = ground(level, ORIGIN.getX() - 40, ORIGIN.getZ()) - ORIGIN.getY();
+            path(0, 0, start, 81, 0, 0, rnd);
+            path(-40, 0, turn, 0, 0, start, rnd);
+            path(-40, -60, vy, -40, 0, turn, rnd);
+            path(-70, -60, vy, -40, -60, vy, rnd);
+            forest(rnd);
         }
-        village();
+        village(village.getY() - ORIGIN.getY());
         house(rnd);
     }
 
-    private static double toPath(int x, int z) {
-        double best = 999;
-        for (int i = 0; i + 1 < PATH.length; i++) {
-            double cx = Math.max(Math.min(PATH[i][0], PATH[i + 1][0]), Math.min(x, Math.max(PATH[i][0], PATH[i + 1][0])));
-            double cz = Math.max(Math.min(PATH[i][1], PATH[i + 1][1]), Math.min(z, Math.max(PATH[i][1], PATH[i + 1][1])));
-            best = Math.min(best, Math.hypot(x - cx, z - cz));
-        }
-        return best;
-    }
-
-    private static boolean meadow(int x, int z) {
-        return x < -46 && z < -22;
-    }
-
-    private static void terrain(Random rnd) {
-        Block[] flowers = {Blocks.GRASS, Blocks.GRASS, Blocks.GRASS, Blocks.FERN, Blocks.POPPY, Blocks.DANDELION,
-                Blocks.OXEYE_DAISY, Blocks.CORNFLOWER};
-        for (int x = -130; x <= 150; x++) {
-            for (int z = -105; z <= 55; z++) {
-                boolean path = toPath(x, z) <= 1.5;
-                set(x, -2, z, Blocks.DIRT);
-                set(x, -1, z, path ? (rnd.nextInt(3) == 0 ? Blocks.COARSE_DIRT : Blocks.DIRT_PATH)
-                        : (!meadow(x, z) && rnd.nextInt(5) == 0 ? Blocks.PODZOL : Blocks.GRASS_BLOCK));
-                if (!path && rnd.nextInt(meadow(x, z) ? 5 : 11) == 0) {
-                    set(x, 0, z, meadow(x, z) ? flowers[rnd.nextInt(flowers.length)]
-                            : (rnd.nextBoolean() ? Blocks.FERN : Blocks.GRASS));
-                }
-                if (x == -130 || x == 150 || z == -105 || z == 55) {
-                    for (int y = 0; y <= 4; y++) set(x, y, z, Blocks.BARRIER);
-                }
+    /** Ровная площадка с травой. */
+    private static void pad(int x1, int x2, int z1, int z2, int y, int height) {
+        for (int x = x1; x <= x2; x++) {
+            for (int z = z1; z <= z2; z++) {
+                for (int h = 0; h <= height; h++) set(x, y + h, z, Blocks.AIR);
+                set(x, y - 1, z, Blocks.GRASS_BLOCK);
+                for (int h = 2; h <= 6; h++) set(x, y - h, z, Blocks.DIRT);
             }
         }
-        for (int i = 0; i < 2400; i++) {
-            int x = -127 + rnd.nextInt(274), z = -102 + rnd.nextInt(154);
-            if (meadow(x, z) || toPath(x, z) <= 4.5) continue;
-            if (x >= 79 && x <= 112 && z >= -20 && z <= 10) continue;
-            tree(x, z, 5 + rnd.nextInt(5), rnd.nextInt(4) == 0);
-        }
-        for (int y = 0; y <= 4; y++) {
-            for (int x = 0; x <= 81; x++) {
-                set(x, y, -2, Blocks.BARRIER);
-                set(x, y, 2, Blocks.BARRIER);
-            }
-        }
-        for (int x = -80; x <= 70; x += 25) {
-            int z = x < -40 ? -58 : 2;
-            if (x >= 0) continue;
-            set(x, 0, z, Blocks.OAK_FENCE);
-            set(x, 1, z, Blocks.LANTERN);
-        }
-        set(-130, -2, -105, Blocks.BEDROCK);
     }
 
-    private static void tree(int x, int z, int h, boolean oak) {
-        for (int y = 0; y < h; y++) set(x, y, z, oak ? Blocks.DARK_OAK_LOG : Blocks.SPRUCE_LOG);
-        BlockState leaves = (oak ? Blocks.DARK_OAK_LEAVES : Blocks.SPRUCE_LEAVES)
-                .defaultBlockState().setValue(LeavesBlock.PERSISTENT, true);
+    private static void path(int x1, int z1, int y1, int x2, int z2, int y2, Random rnd) {
+        int steps = Math.max(Math.abs(x2 - x1), Math.abs(z2 - z1));
+        for (int i = 0; i <= steps; i++) {
+            int x = x1 + (x2 - x1) * i / steps, z = z1 + (z2 - z1) * i / steps;
+            int y = Math.round(y1 + (y2 - y1) * (i / (float) steps));
+            for (int a = -1; a <= 1; a++) {
+                int px = x + (z1 == z2 ? 0 : a), pz = z + (z1 == z2 ? a : 0);
+                for (int h = 0; h <= 5; h++) set(px, y + h, pz, Blocks.AIR);
+                set(px, y - 1, pz, rnd.nextInt(3) == 0 ? Blocks.COARSE_DIRT : Blocks.DIRT_PATH);
+                for (int h = 2; h <= 4; h++) set(px, y - h, pz, Blocks.DIRT);
+            }
+        }
+    }
+
+    /** Дополнительные деревья вдоль тропы к дому. */
+    private static void forest(Random rnd) {
+        for (int i = 0; i < 260; i++) {
+            int x = -10 + rnd.nextInt(130);
+            int z = (5 + rnd.nextInt(24)) * (rnd.nextBoolean() ? 1 : -1);
+            if (x >= 76 && x <= 115 && z >= -24 && z <= 14) continue;
+            if (x > -46 && x < -34) continue;
+            int y = ground(level, ORIGIN.getX() + x, ORIGIN.getZ() + z) - ORIGIN.getY();
+            if (!level.getBlockState(ORIGIN.offset(x, y - 1, z)).is(BlockTags.DIRT)) continue;
+            tree(x, y, z, 5 + rnd.nextInt(5));
+        }
+    }
+
+    private static void tree(int x, int base, int z, int h) {
+        for (int y = 0; y < h; y++) set(x, base + y, z, Blocks.SPRUCE_LOG);
+        BlockState leaves = Blocks.SPRUCE_LEAVES.defaultBlockState().setValue(LeavesBlock.PERSISTENT, true);
         for (int y = h - 3; y <= h; y++) {
             int r = y >= h - 1 ? 1 : 2;
             for (int dx = -r; dx <= r; dx++) {
                 for (int dz = -r; dz <= r; dz++) {
-                    if (Math.abs(dx) + Math.abs(dz) <= r + (oak ? 1 : 0) && (dx != 0 || dz != 0 || y == h)) {
-                        set(x + dx, y, z + dz, leaves);
+                    if (Math.abs(dx) + Math.abs(dz) <= r && (dx != 0 || dz != 0 || y == h)) {
+                        set(x + dx, base + y, z + dz, leaves);
                     }
                 }
             }
         }
     }
 
-    private static void village() {
-        int[][] houses = {{-112, -76}, {-100, -78}, {-86, -77}, {-74, -74},
-                {-112, -52}, {-99, -49}, {-85, -50}, {-112, -64}};
+    private static void village(int vy) {
+        // x, z, ширина, глубина, высота стен, стиль, сторона двери
+        int[][] houses = {{-115, -79, 7, 6, 3, 0, 0}, {-101, -83, 5, 5, 4, 1, 0}, {-86, -76, 9, 7, 3, 2, 0},
+                {-72, -81, 6, 8, 3, 3, 1}, {-117, -54, 8, 6, 4, 2, 2}, {-101, -46, 6, 6, 3, 3, 3},
+                {-84, -50, 7, 9, 3, 1, 3}, {-118, -68, 5, 7, 3, 0, 2}};
+        Block[][] style = {{Blocks.OAK_PLANKS, Blocks.OAK_LOG, Blocks.DARK_OAK_PLANKS},
+                {Blocks.COBBLESTONE, Blocks.SPRUCE_LOG, Blocks.SPRUCE_PLANKS},
+                {Blocks.BRICKS, Blocks.DARK_OAK_LOG, Blocks.DEEPSLATE_TILES},
+                {Blocks.BIRCH_PLANKS, Blocks.BIRCH_LOG, Blocks.BRICKS}};
         for (int[] h : houses) {
-            for (int dx = 0; dx <= 6; dx++) {
-                for (int dz = 0; dz <= 5; dz++) {
-                    boolean wall = dx == 0 || dx == 6 || dz == 0 || dz == 5;
-                    boolean corner = (dx == 0 || dx == 6) && (dz == 0 || dz == 5);
-                    for (int y = 0; y <= 3; y++) {
-                        boolean window = y == 1 && (dx == 1 || dx == 5) && (dz == 0 || dz == 5);
-                        set(h[0] + dx, y, h[1] + dz, !wall ? Blocks.AIR : corner ? Blocks.OAK_LOG
-                                : window ? Blocks.GLOWSTONE : Blocks.OAK_PLANKS);
+            int w = h[2] - 1, d = h[3] - 1, top = h[4];
+            Block[] m = style[h[5]];
+            for (int dx = 0; dx <= w; dx++) {
+                for (int dz = 0; dz <= d; dz++) {
+                    boolean wall = dx == 0 || dx == w || dz == 0 || dz == d;
+                    boolean corner = (dx == 0 || dx == w) && (dz == 0 || dz == d);
+                    for (int y = 0; y < top; y++) {
+                        boolean window = y == 1 && !corner && (dx == 1 || dz == 2);
+                        set(h[0] + dx, vy + y, h[1] + dz, !wall ? Blocks.AIR : corner ? m[1]
+                                : window ? Blocks.GLASS : m[0]);
                     }
-                    set(h[0] + dx, 4, h[1] + dz, Blocks.DARK_OAK_PLANKS);
-                    if (dx > 0 && dx < 6 && dz > 0 && dz < 5) set(h[0] + dx, 5, h[1] + dz, Blocks.DARK_OAK_SLAB);
+                    set(h[0] + dx, vy + top, h[1] + dz, m[2]);
+                    int rise = Math.min(Math.min(dx, w - dx), 2);
+                    for (int k = 1; k <= rise; k++) set(h[0] + dx, vy + top + k, h[1] + dz, m[2]);
                 }
             }
-            boolean north = h[1] < -60;
-            door(h[0] + 3, 0, north ? h[1] + 5 : h[1], north ? Direction.SOUTH : Direction.NORTH);
+            set(h[0] + w / 2, vy, h[1] + d / 2, Blocks.LANTERN);
+            int side = h[6]; // 0 юг, 1 запад, 2 восток, 3 север
+            int x = side == 1 ? h[0] : side == 2 ? h[0] + w : h[0] + w / 2;
+            int z = side == 0 ? h[1] + d : side == 3 ? h[1] : h[1] + d / 2;
+            door(x, vy, z, side == 0 ? Direction.SOUTH : side == 1 ? Direction.WEST
+                    : side == 2 ? Direction.EAST : Direction.NORTH);
         }
-        // колодец и фонари на площади
         for (int dx = -1; dx <= 1; dx++) {
             for (int dz = -1; dz <= 1; dz++) {
-                set(-95 + dx, 0, -64 + dz, dx == 0 && dz == 0 ? Blocks.WATER : Blocks.COBBLESTONE);
+                set(-97 + dx, vy, -64 + dz, dx == 0 && dz == 0 ? Blocks.WATER : Blocks.COBBLESTONE);
             }
         }
-        for (int x = -106; x <= -76; x += 10) {
-            set(x, 0, -66, Blocks.OAK_FENCE);
-            set(x, 1, -66, Blocks.OAK_FENCE);
-            set(x, 2, -66, Blocks.LANTERN);
+        int[][] lamps = {{-105, -70}, {-91, -57}, {-78, -66}, {-103, -55}, {-82, -59}};
+        for (int[] l : lamps) {
+            set(l[0], vy, l[1], Blocks.OAK_FENCE);
+            set(l[0], vy + 1, l[1], Blocks.OAK_FENCE);
+            set(l[0], vy + 2, l[1], Blocks.LANTERN);
         }
-        level.getEntitiesOfClass(Villager.class, new AABB(VILLAGE).inflate(50)).forEach(Villager::discard);
-        for (int x : new int[]{-104, -97, -88, -81}) {
+        level.getEntitiesOfClass(Villager.class, new AABB(ORIGIN.offset(-90, vy, -60)).inflate(50))
+                .forEach(Villager::discard);
+        int[][] people = {{-104, -63}, {-95, -58}, {-90, -68}, {-83, -62}, {-99, -70}};
+        for (int[] p : people) {
             Villager v = EntityType.VILLAGER.create(level);
-            v.moveTo(ORIGIN.getX() + x, ORIGIN.getY(), ORIGIN.getZ() - 69.5, 0, 0);
+            v.moveTo(ORIGIN.getX() + p[0] + 0.5, ORIGIN.getY() + vy, ORIGIN.getZ() + p[1] + 0.5, 0, 0);
             level.addFreshEntity(v);
         }
     }
@@ -228,8 +272,10 @@ public class Prologue {
         room(6, 96, 5, -8, new String[]{"Дневник, стр. 3", "Он не говорит. Он только смотрит."});
         clutter(rnd, 83, 107, 5, -16, 1);
         clutter(rnd, 83, 107, 5, -16, 1);
-        deco(89, 5, -4, Furniture.BODY, Direction.EAST);
-        for (int i = 86; i <= 92; i++) deco(i, 5, -3 - i % 2, Furniture.BLOOD, Direction.EAST);
+        deco(88, 5, -6, Furniture.BODY, Direction.EAST);
+        deco(89, 5, -6, Furniture.LEGS, Direction.EAST);
+        deco(87, 5, -6, Furniture.BLOOD, Direction.EAST);
+        for (int i = 86; i <= 90; i++) deco(i, 5, -7 + i % 3, Furniture.BLOOD, Direction.EAST);
 
         for (int i = 6; i < 81; i += 3) deco(i, 0, i % 2 == 0 ? 0 : 1, Furniture.FOOTPRINTS, Direction.EAST);
         for (int i = 84; i < 97; i += 2) deco(i, 0, i % 4 == 0 ? 1 : 2, Furniture.FOOTPRINTS, Direction.EAST);
@@ -253,7 +299,7 @@ public class Prologue {
             int x = x1 + rnd.nextInt(x2 - x1 + 1), z = z1 + rnd.nextInt(z2 - z1 + 1);
             if (rnd.nextBoolean()) x = rnd.nextBoolean() ? x1 : x2;
             else z = rnd.nextBoolean() ? z1 : z2;
-            boolean nearDoor = Math.abs(x - 88) <= 2 || Math.abs(x - 102) <= 1
+            boolean nearDoor = (y == 5 && x >= 84 && x <= 93 && z >= -9) || Math.abs(x - 88) <= 2 || Math.abs(x - 102) <= 1
                     || Math.abs(z) <= 2 || Math.abs(z + 11) <= 1 || (z >= 3 && x >= 96);
             if (nearDoor || !level.getBlockState(ORIGIN.offset(x, y, z)).isAir()) continue;
             set(x, y, z, things[rnd.nextInt(things.length)]);

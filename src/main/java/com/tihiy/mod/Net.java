@@ -24,11 +24,12 @@ public class Net {
                     ctx.get().setPacketHandled(true);
                 });
         CHANNEL.registerMessage(1, Hud.class,
-                (msg, buf) -> { buf.writeUtf(msg.goal()); buf.writeInt(msg.x()); buf.writeInt(msg.z()); },
-                buf -> new Hud(buf.readUtf(), buf.readInt(), buf.readInt()),
+                (msg, buf) -> { buf.writeUtf(msg.goal()); buf.writeLong(msg.target()); buf.writeLong(msg.house());
+                        buf.writeLong(msg.village()); buf.writeBoolean(msg.gloom()); },
+                buf -> new Hud(buf.readUtf(), buf.readLong(), buf.readLong(), buf.readLong(), buf.readBoolean()),
                 (msg, ctx) -> {
                     ctx.get().enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
-                            () -> () -> ClientHud.update(msg.goal(), msg.x(), msg.z())));
+                            () -> () -> ClientHud.update(msg)));
                     ctx.get().setPacketHandled(true);
                 });
         CHANNEL.registerMessage(2, Intro.class,
@@ -49,7 +50,7 @@ public class Net {
                 });
     }
 
-    public record Hud(String goal, int x, int z) {}
+    public record Hud(String goal, long target, long house, long village, boolean gloom) {}
 
     public record Intro(boolean male, boolean morning) {}
 
@@ -59,8 +60,8 @@ public class Net {
         CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new Scene(type));
     }
 
-    public static void hud(ServerPlayer player, String goal, int x, int z) {
-        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new Hud(goal, x, z));
+    public static void hud(ServerPlayer player, String goal, long target, long house, long village, boolean gloom) {
+        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new Hud(goal, target, house, village, gloom));
     }
 
     public static void intro(ServerPlayer player, boolean male, boolean morning) {

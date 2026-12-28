@@ -3,6 +3,7 @@ package com.tihiy.mod;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.*;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
@@ -36,10 +37,10 @@ public class ClientEvents {
         }
     }
 
+    static boolean camera = true;
+
     private static boolean gloomy() {
-        Minecraft mc = Minecraft.getInstance();
-        return mc.player != null && Math.abs(mc.player.getX() - Prologue.ORIGIN.getX()) < 300
-                && Math.abs(mc.player.getZ() - Prologue.ORIGIN.getZ()) < 300;
+        return ClientHud.gloom();
     }
 
     /** Серые сумерки и туман. */
@@ -66,7 +67,7 @@ public class ClientEvents {
     public static void startScene(int newType) {
         type = newType;
         time = 0;
-        scene = newType == 1 ? 165 : 150;
+        scene = newType == 1 ? 210 : newType == 2 ? 240 : newType == 3 ? 260 : 110;
     }
 
     @SubscribeEvent
@@ -76,9 +77,14 @@ public class ClientEvents {
         scene--;
         time++;
         if (type == 1) {
-            if (time == 98) mc.player.setForcedPose(Pose.SWIMMING);
+            if (time == 156) mc.player.setForcedPose(Pose.SWIMMING);
             if (scene == 0) mc.player.setForcedPose(null);
         }
+        if (type == 2 && time > 50 && time % 5 == 0 && mc.options.keyJump.isDown()) {
+            mc.player.connection.sendCommand("tihiy scream");
+            scene = 0;
+        }
+        if (type == 4 || (type == 3 && time > 55)) return;
         // камера всё время на нём
         for (Entity e : mc.level.entitiesForRendering()) {
             if (!(e instanceof TihiyEntity)) continue;
@@ -93,15 +99,27 @@ public class ClientEvents {
 
     @SubscribeEvent
     public static void shake(ViewportEvent.ComputeCameraAngles event) {
-        if (scene <= 0 || type != 1 || time < 70 || time > 105) return;
+        if (scene <= 0 || type != 1 || time < 130 || time > 165) return;
         event.setRoll(event.getRoll() + (float) Math.sin((time + event.getPartialTick()) * 2.4) * 6);
     }
 
     @SubscribeEvent
     public static void zoom(ViewportEvent.ComputeFov event) {
         if (scene <= 0 || type != 2) return;
-        double k = Math.min(1, (time + event.getPartialTick()) / 50.0);
-        event.setFOV(event.getFOV() * (1 - 0.7 * k));
+        double k = Math.min(1, (time + event.getPartialTick()) / 60.0);
+        event.setFOV(event.getFOV() * (1 - 0.55 * k));
+    }
+
+    @SubscribeEvent
+    public static void phoneKey(TickEvent.ClientTickEvent event) {
+        Minecraft mc = Minecraft.getInstance();
+        if (event.phase != TickEvent.Phase.END || mc.player == null) return;
+        while (ClientSetup.PHONE_KEY.consumeClick()) {
+            if (mc.screen == null && scene <= 0
+                    && mc.player.getInventory().contains(new ItemStack(TihiyMod.PHONE.get()))) {
+                mc.setScreen(new PhoneScreen());
+            }
+        }
     }
 
     @SubscribeEvent

@@ -12,6 +12,15 @@ import net.minecraftforge.fml.common.Mod;
 
 @Mod.EventBusSubscriber(modid = TihiyMod.ID, bus = Mod.EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
 public class ClientSetup {
+    /** Физическая клавиша Z, на русской раскладке «Я». */
+    public static final net.minecraft.client.KeyMapping PHONE_KEY = new net.minecraft.client.KeyMapping(
+            "key.tihiy.phone", 90, "key.categories.misc");
+
+    @SubscribeEvent
+    public static void keys(net.minecraftforge.client.event.RegisterKeyMappingsEvent event) {
+        event.register(PHONE_KEY);
+    }
+
     @SubscribeEvent
     public static void renderers(EntityRenderersEvent.RegisterRenderers event) {
         event.registerEntityRenderer(TihiyMod.TIHIY.get(), Renderer::new);
