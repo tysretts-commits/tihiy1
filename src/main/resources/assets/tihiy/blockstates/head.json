@@ -1,0 +1,1 @@
+{"variants": {"facing=north": {"model": "tihiy:block/head", "y": 0}, "facing=east": {"model": "tihiy:block/head", "y": 90}, "facing=south": {"model": "tihiy:block/head", "y": 180}, "facing=west": {"model": "tihiy:block/head", "y": 270}}}

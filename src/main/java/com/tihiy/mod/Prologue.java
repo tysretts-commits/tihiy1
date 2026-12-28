@@ -11,6 +11,9 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.npc.Villager;
+import net.minecraft.world.entity.npc.VillagerProfession;
+import net.minecraft.world.entity.npc.VillagerType;
+import net.minecraft.world.entity.animal.IronGolem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.*;
@@ -93,17 +96,18 @@ public class Prologue {
         if (first) {
             pad(78, 112, -21, 11, 0, 16);
             int vy = village.getY() - ORIGIN.getY();
-            pad(-122, -62, -86, -36, vy, 12);
+            meadow(vy, rnd);
             int start = ground(level, ORIGIN.getX(), ORIGIN.getZ()) - ORIGIN.getY();
             int turn = ground(level, ORIGIN.getX() - 40, ORIGIN.getZ()) - ORIGIN.getY();
             path(0, 0, start, 81, 0, 0, rnd);
             path(-40, 0, turn, 0, 0, start, rnd);
             path(-40, -60, vy, -40, 0, turn, rnd);
-            path(-70, -60, vy, -40, -60, vy, rnd);
+            path(-59, -60, vy, -40, -60, vy, rnd);
             forest(rnd);
         }
         village(village.getY() - ORIGIN.getY());
         house(rnd);
+        decorate();
     }
 
     /** Ровная площадка с травой. */
@@ -159,57 +163,214 @@ public class Prologue {
         }
     }
 
+    public static final String[] NAMES = {"Лёва", "Матвей", "Анна", "Борис", "Вера", "Глеб", "Дарья", "Егор",
+            "Жанна", "Захар", "Инна", "Кирилл", "Лида", "Миша", "Нина", "Олег", "Поля", "Роман", "Соня", "Тимур"};
+
+    /** Дома: x, z, ширина, глубина, высота стен, стиль. Дверь смотрит на площадь. */
+    private static final int[][] HOUSES = {{-116, -82, 7, 7, 4, 0}, {-101, -86, 9, 7, 4, 1}, {-83, -83, 7, 6, 3, 2},
+            {-71, -74, 7, 8, 4, 3}, {-118, -52, 8, 7, 4, 2}, {-101, -45, 7, 7, 3, 3},
+            {-85, -48, 9, 8, 4, 0}, {-119, -67, 6, 7, 3, 1}};
+
+    /** Где стоит кровать героя (дом номер 1). */
+    public static BlockPos homeBed(BlockPos village) {
+        int[] h = HOUSES[0];
+        return new BlockPos(ORIGIN.getX() + h[0] + 1, village.getY(), ORIGIN.getZ() + h[1] + 2);
+    }
+
     private static void village(int vy) {
-        // x, z, ширина, глубина, высота стен, стиль, сторона двери
-        int[][] houses = {{-115, -79, 7, 6, 3, 0, 0}, {-101, -83, 5, 5, 4, 1, 0}, {-86, -76, 9, 7, 3, 2, 0},
-                {-72, -81, 6, 8, 3, 3, 1}, {-117, -54, 8, 6, 4, 2, 2}, {-101, -46, 6, 6, 3, 3, 3},
-                {-84, -50, 7, 9, 3, 1, 3}, {-118, -68, 5, 7, 3, 0, 2}};
-        Block[][] style = {{Blocks.OAK_PLANKS, Blocks.OAK_LOG, Blocks.DARK_OAK_PLANKS},
-                {Blocks.COBBLESTONE, Blocks.SPRUCE_LOG, Blocks.SPRUCE_PLANKS},
-                {Blocks.BRICKS, Blocks.DARK_OAK_LOG, Blocks.DEEPSLATE_TILES},
-                {Blocks.BIRCH_PLANKS, Blocks.BIRCH_LOG, Blocks.BRICKS}};
-        for (int[] h : houses) {
-            int w = h[2] - 1, d = h[3] - 1, top = h[4];
+        Block[][] style = {{Blocks.OAK_PLANKS, Blocks.OAK_LOG, Blocks.SPRUCE_STAIRS, Blocks.SPRUCE_PLANKS},
+                {Blocks.COBBLESTONE, Blocks.STRIPPED_OAK_LOG, Blocks.OAK_STAIRS, Blocks.OAK_PLANKS},
+                {Blocks.WHITE_TERRACOTTA, Blocks.DARK_OAK_LOG, Blocks.DARK_OAK_STAIRS, Blocks.DARK_OAK_PLANKS},
+                {Blocks.BIRCH_PLANKS, Blocks.SPRUCE_LOG, Blocks.BRICK_STAIRS, Blocks.BRICKS}};
+        for (int[] h : HOUSES) {
+            int x0 = h[0], z0 = h[1], w = h[2] - 1, d = h[3] - 1, top = h[4];
             Block[] m = style[h[5]];
             for (int dx = 0; dx <= w; dx++) {
                 for (int dz = 0; dz <= d; dz++) {
                     boolean wall = dx == 0 || dx == w || dz == 0 || dz == d;
                     boolean corner = (dx == 0 || dx == w) && (dz == 0 || dz == d);
+                    set(x0 + dx, vy - 1, z0 + dz, Blocks.OAK_PLANKS);
+                    for (int y = 0; y < top + 5; y++) set(x0 + dx, vy + y, z0 + dz, Blocks.AIR);
                     for (int y = 0; y < top; y++) {
-                        boolean window = y == 1 && !corner && (dx == 1 || dz == 2);
-                        set(h[0] + dx, vy + y, h[1] + dz, !wall ? Blocks.AIR : corner ? m[1]
-                                : window ? Blocks.GLASS : m[0]);
+                        boolean window = y == 1 && !corner && (dx % 3 == 2 || dz % 3 == 2);
+                        if (wall) set(x0 + dx, vy + y, z0 + dz, corner ? m[1] : window ? Blocks.GLASS : m[0]);
                     }
-                    set(h[0] + dx, vy + top, h[1] + dz, m[2]);
-                    int rise = Math.min(Math.min(dx, w - dx), 2);
-                    for (int k = 1; k <= rise; k++) set(h[0] + dx, vy + top + k, h[1] + dz, m[2]);
+                    set(x0 + dx, vy + top, z0 + dz, m[3]);
                 }
             }
-            set(h[0] + w / 2, vy, h[1] + d / 2, Blocks.LANTERN);
-            int side = h[6]; // 0 юг, 1 запад, 2 восток, 3 север
-            int x = side == 1 ? h[0] : side == 2 ? h[0] + w : h[0] + w / 2;
-            int z = side == 0 ? h[1] + d : side == 3 ? h[1] : h[1] + d / 2;
-            door(x, vy, z, side == 0 ? Direction.SOUTH : side == 1 ? Direction.WEST
-                    : side == 2 ? Direction.EAST : Direction.NORTH);
+            // двускатная крыша из ступенек со свесами
+            for (int k = 0; k <= (w + 2) / 2; k++) {
+                for (int dz = -1; dz <= d + 1; dz++) {
+                    int left = x0 - 1 + k, right = x0 + w + 1 - k;
+                    if (left > right) continue;
+                    if (left == right) {
+                        set(left, vy + top + k, z0 + dz, m[3]);
+                        continue;
+                    }
+                    set(left, vy + top + k, z0 + dz,
+                            m[2].defaultBlockState().setValue(StairBlock.FACING, Direction.EAST));
+                    set(right, vy + top + k, z0 + dz,
+                            m[2].defaultBlockState().setValue(StairBlock.FACING, Direction.WEST));
+                    if (dz == 0 || dz == d) {
+                        for (int x = left + 1; x < right; x++) set(x, vy + top + k, z0 + dz, m[0]);
+                    }
+                }
+            }
+            bed(x0 + 1, vy, z0 + 1, Blocks.RED_BED);
+            set(x0 + w - 1, vy, z0 + 1, Blocks.CHEST.defaultBlockState()
+                    .setValue(ChestBlock.FACING, Direction.SOUTH));
+            set(x0 + w - 1, vy, z0 + d - 1, Blocks.CRAFTING_TABLE);
+            set(x0 + 1, vy, z0 + d - 1, Blocks.BARREL);
+            set(x0 + w / 2, vy + top - 1, z0 + d / 2,
+                    Blocks.LANTERN.defaultBlockState().setValue(LanternBlock.HANGING, true));
+            boolean north = z0 < -64;
+            door(x0 + w / 2, vy, north ? z0 + d : z0, north ? Direction.SOUTH : Direction.NORTH);
+            set(x0 + w / 2 - 1, vy, north ? z0 + d + 1 : z0 - 1, Blocks.POTTED_POPPY);
         }
+        // колодец
         for (int dx = -1; dx <= 1; dx++) {
             for (int dz = -1; dz <= 1; dz++) {
-                set(-97 + dx, vy, -64 + dz, dx == 0 && dz == 0 ? Blocks.WATER : Blocks.COBBLESTONE);
+                boolean middle = dx == 0 && dz == 0;
+                set(-95 + dx, vy - 1, -64 + dz, middle ? Blocks.WATER : Blocks.COBBLESTONE);
+                if (!middle) set(-95 + dx, vy, -64 + dz, Blocks.COBBLESTONE_WALL);
+                set(-95 + dx, vy + 3, -64 + dz, Blocks.SPRUCE_SLAB);
+                if (Math.abs(dx) == 1 && Math.abs(dz) == 1) {
+                    set(-95 + dx, vy + 1, -64 + dz, Blocks.OAK_FENCE);
+                    set(-95 + dx, vy + 2, -64 + dz, Blocks.OAK_FENCE);
+                }
             }
         }
-        int[][] lamps = {{-105, -70}, {-91, -57}, {-78, -66}, {-103, -55}, {-82, -59}};
+        // грядки, сено, фонари
+        for (int x = -81; x <= -73; x++) {
+            for (int z = -63; z <= -57; z++) {
+                if (z == -60) {
+                    set(x, vy - 1, z, Blocks.WATER);
+                } else {
+                    set(x, vy - 1, z, Blocks.FARMLAND);
+                    set(x, vy, z, Blocks.WHEAT.defaultBlockState().setValue(CropBlock.AGE, 7));
+                }
+            }
+        }
+        set(-108, vy, -62, Blocks.HAY_BLOCK);
+        set(-107, vy, -62, Blocks.HAY_BLOCK);
+        set(-108, vy + 1, -62, Blocks.HAY_BLOCK);
+        int[][] lamps = {{-107, -71}, {-91, -72}, {-83, -66}, {-105, -55}, {-90, -54}, {-70, -62}};
         for (int[] l : lamps) {
             set(l[0], vy, l[1], Blocks.OAK_FENCE);
             set(l[0], vy + 1, l[1], Blocks.OAK_FENCE);
             set(l[0], vy + 2, l[1], Blocks.LANTERN);
         }
-        level.getEntitiesOfClass(Villager.class, new AABB(ORIGIN.offset(-90, vy, -60)).inflate(50))
-                .forEach(Villager::discard);
-        int[][] people = {{-104, -63}, {-95, -58}, {-90, -68}, {-83, -62}, {-99, -70}};
-        for (int[] p : people) {
+        people(vy);
+    }
+
+    private static void people(int vy) {
+        AABB area = new AABB(ORIGIN.offset(-92, vy, -64)).inflate(60);
+        level.getEntitiesOfClass(Villager.class, area).forEach(Villager::discard);
+        level.getEntitiesOfClass(IronGolem.class, area).forEach(IronGolem::discard);
+        VillagerType[] types = {VillagerType.PLAINS, VillagerType.TAIGA, VillagerType.SNOW, VillagerType.SAVANNA,
+                VillagerType.DESERT, VillagerType.JUNGLE, VillagerType.SWAMP};
+        VillagerProfession[] jobs = {VillagerProfession.FARMER, VillagerProfession.LIBRARIAN,
+                VillagerProfession.CLERIC, VillagerProfession.ARMORER, VillagerProfession.BUTCHER,
+                VillagerProfession.CARTOGRAPHER, VillagerProfession.FISHERMAN, VillagerProfession.FLETCHER,
+                VillagerProfession.LEATHERWORKER, VillagerProfession.SHEPHERD};
+        for (int i = 0; i < NAMES.length; i++) {
             Villager v = EntityType.VILLAGER.create(level);
-            v.moveTo(ORIGIN.getX() + p[0] + 0.5, ORIGIN.getY() + vy, ORIGIN.getZ() + p[1] + 0.5, 0, 0);
+            v.setVillagerData(v.getVillagerData().setType(types[(i * 3) % types.length])
+                    .setProfession(jobs[i % jobs.length]).setLevel(1 + i % 5));
+            v.setVillagerXp(1); // чтобы профессия не сбрасывалась
+            v.setCustomName(Component.literal(i == 0 ? "★ Лёва" : NAMES[i]));
+            v.setCustomNameVisible(true);
+            v.addTag("tihiy_" + i);
+            v.setPersistenceRequired();
+            int x = -110 + (i % 7) * 6, z = -72 + (i / 7) * 7;
+            v.moveTo(ORIGIN.getX() + x + 0.5, ORIGIN.getY() + vy, ORIGIN.getZ() + z + 0.5, 0, 0);
             level.addFreshEntity(v);
+        }
+        IronGolem golem = EntityType.IRON_GOLEM.create(level);
+        golem.moveTo(ORIGIN.getX() - 92.5, ORIGIN.getY() + vy, ORIGIN.getZ() - 58.5, 0, 0);
+        level.addFreshEntity(golem);
+    }
+
+    /** Ровный луг с плавными краями и лесом вокруг. */
+    private static void meadow(int vy, Random rnd) {
+        int cx = -95, cz = -64;
+        for (int x = cx - 56; x <= cx + 56; x++) {
+            for (int z = cz - 56; z <= cz + 56; z++) {
+                double r = Math.hypot(x - cx, z - cz);
+                if (r > 54 || (x > -46 && Math.abs(z + 60) <= 2)) continue;
+                int natural = ground(level, ORIGIN.getX() + x, ORIGIN.getZ() + z) - ORIGIN.getY();
+                double k = r <= 36 ? 0 : (r - 36) / 18;
+                int y = (int) Math.round(vy + (natural - vy) * k);
+                for (int h = y; h <= Math.max(natural, y) + 14; h++) set(x, h, z, Blocks.AIR);
+                set(x, y - 1, z, Blocks.GRASS_BLOCK);
+                for (int h = 2; h <= 7; h++) set(x, y - h, z, Blocks.DIRT);
+                if (r < 36 && rnd.nextInt(9) == 0) {
+                    set(x, y, z, rnd.nextInt(4) == 0 ? Blocks.DANDELION : Blocks.GRASS);
+                }
+            }
+        }
+        for (int i = 0; i < 260; i++) {
+            double a = rnd.nextDouble() * Math.PI * 2, r = 39 + rnd.nextDouble() * 17;
+            int x = cx + (int) (Math.cos(a) * r), z = cz + (int) (Math.sin(a) * r);
+            if (x > -60 && Math.abs(z + 60) <= 6) continue; // проход с тропы
+            int y = ground(level, ORIGIN.getX() + x, ORIGIN.getZ() + z) - ORIGIN.getY();
+            if (!level.getBlockState(ORIGIN.offset(x, y - 1, z)).is(BlockTags.DIRT)) continue;
+            tree(x, y, z, 5 + rnd.nextInt(5));
+        }
+    }
+
+    /** Комната из сна: ваш дом, но всё в крови. */
+    public static BlockPos dreamRoom(ServerLevel world) {
+        level = world;
+        for (int x = -4; x <= 4; x++) {
+            for (int z = -4; z <= 4; z++) {
+                for (int y = -1; y <= 4; y++) {
+                    boolean wall = Math.abs(x) == 4 || Math.abs(z) == 4;
+                    set(x, 90 + y, z - 140, y == -1 ? Blocks.SPRUCE_PLANKS : y == 4 ? Blocks.DARK_OAK_PLANKS
+                            : wall ? Blocks.STRIPPED_DARK_OAK_LOG : Blocks.AIR);
+                }
+                if (Math.abs(x) < 4 && Math.abs(z) < 4 && (x * 7 + z * 3) % 3 == 0) {
+                    deco(x, 90, z - 140, Furniture.BLOOD, Direction.NORTH);
+                }
+            }
+        }
+        bed(-3, 90, -143, Blocks.RED_BED);
+        set(3, 90, -143, Blocks.CHEST);
+        set(3, 90, -137, Blocks.CRAFTING_TABLE);
+        set(-3, 92, -137, Blocks.SOUL_LANTERN);
+        set(3, 92, -143, Blocks.SOUL_LANTERN);
+        return ORIGIN.offset(0, 90, -140);
+    }
+
+    /** Уют заброшенного дома: балки, ковры, камин, свечи. */
+    private static void decorate() {
+        for (int y : new int[]{3, 8}) {
+            for (int x = 85; x <= 106; x += 7) {
+                for (int z = -16; z <= 1; z++) {
+                    if (level.getBlockState(ORIGIN.offset(x, y, z)).isAir() && z != -5) {
+                        set(x, y, z, Blocks.DARK_OAK_SLAB.defaultBlockState()
+                                .setValue(SlabBlock.TYPE, net.minecraft.world.level.block.state.properties.SlabType.TOP));
+                    }
+                }
+            }
+        }
+        for (int x = 86; x <= 92; x++) {
+            for (int z = -13; z <= -10; z++) {
+                if (level.getBlockState(ORIGIN.offset(x, 0, z)).isAir()) set(x, 0, z, Blocks.RED_CARPET);
+            }
+        }
+        // камин
+        for (int dx = 0; dx <= 2; dx++) {
+            set(84 + dx, 0, -16, Blocks.BRICKS);
+            set(84 + dx, 2, -16, Blocks.BRICK_SLAB);
+        }
+        set(85, 0, -16, Blocks.SOUL_CAMPFIRE);
+        set(84, 1, -16, Blocks.BRICKS);
+        set(86, 1, -16, Blocks.BRICKS);
+        int[][] candles = {{83, 0, -7}, {94, 0, 6}, {96, 0, -16}, {107, 0, 2}, {83, 5, 0}, {107, 5, 0}};
+        for (int[] c : candles) {
+            set(c[0], c[1], c[2], Blocks.DARK_OAK_FENCE);
+            set(c[0], c[1] + 1, c[2], Blocks.CANDLE.defaultBlockState().setValue(CandleBlock.LIT, true));
         }
     }
 
@@ -261,20 +422,14 @@ public class Prologue {
         room(1, 84, 0, -3, new String[]{"Список на кухне", "Свечи. Замок на дверь. Ещё один замок."});
         room(2, 97, 0, -15, new String[]{"Дневник, стр. 1", "По ночам в лесу кто-то стоит."});
         room(3, 97, 0, -3, new String[]{"Письмо", "Приезжай за нами. Телефон не ловит."});
-        clutter(rnd, 83, 94, 0, -16, -6);
-        clutter(rnd, 83, 94, 0, -4, 6);
-        clutter(rnd, 96, 107, 0, -16, -6);
-        clutter(rnd, 96, 107, 0, -4, 3);
 
         // его комната
         room(4, 83, 5, -16, new String[]{"Дневник, стр. 2", "Пропали ножи."});
         room(5, 96, 5, -16, new String[]{"Детский рисунок", "Дядя в белой маске живёт наверху."});
         room(6, 96, 5, -8, new String[]{"Дневник, стр. 3", "Он не говорит. Он только смотрит."});
-        clutter(rnd, 83, 107, 5, -16, 1);
-        clutter(rnd, 83, 107, 5, -16, 1);
-        deco(88, 5, -6, Furniture.BODY, Direction.EAST);
-        deco(89, 5, -6, Furniture.LEGS, Direction.EAST);
-        deco(87, 5, -6, Furniture.BLOOD, Direction.EAST);
+        deco(87, 5, -6, Furniture.HEAD, Direction.NORTH);
+        deco(88, 5, -6, Furniture.BODY, Direction.NORTH);
+        deco(89, 5, -6, Furniture.LEGS, Direction.NORTH);
         for (int i = 86; i <= 90; i++) deco(i, 5, -7 + i % 3, Furniture.BLOOD, Direction.EAST);
 
         for (int i = 6; i < 81; i += 3) deco(i, 0, i % 2 == 0 ? 0 : 1, Furniture.FOOTPRINTS, Direction.EAST);

@@ -48,8 +48,11 @@ public class ClientHud {
             return;
         }
         if (data == null || mc.options.hideGui) return;
+        if (ClientEvents.camera && mc.player.getMainHandItem().is(TihiyMod.PHONE.get())) {
+            viewfinder(g, mc, width, height);
+            return;
+        }
         prompt(g, mc, width, height);
-        if (ClientEvents.camera && mc.player.getMainHandItem().is(TihiyMod.PHONE.get())) viewfinder(g, mc, width, height);
 
         int left = width - SIZE - 6, top = 6;
         g.fill(left - 2, top - 2, left + SIZE + 2, top + SIZE + 2, 0xFF8A6A3C);
@@ -92,7 +95,7 @@ public class ClientHud {
             }
         }
         g.drawString(mc.font, "● REC", 28, 26, 0xFF3030);
-        g.drawString(mc.font, "[Я] телефон", 28, height - 56, 0xBBBBBB);
+        g.drawString(mc.font, "ЛКМ снять   [Я] телефон", 28, height - 56, 0xFFFFFF);
     }
 
     private static void cinema(GuiGraphics g, Minecraft mc, int width, int height) {
@@ -100,32 +103,17 @@ public class ClientHud {
         g.fill(0, 0, width, height / 9, 0xFF000000);
         g.fill(0, height - height / 9, width, height, 0xFF000000);
         String caption = "";
-        if (type == 1) {
-            if (t > 138 && t < 180) { // телефон вылетает из руки, кувыркаясь
-                float k = (t - 138) / 30F;
-                g.pose().pushPose();
-                g.pose().translate(width * (0.65F + 0.3F * k), height * (0.6F - 1.2F * k + 1.8F * k * k), 0);
-                g.pose().mulPose(com.mojang.math.Axis.ZP.rotationDegrees(k * 540));
-                g.blit(PHONE, -32, -32, 64, 64, 0, 0, 16, 16, 16, 16);
-                g.pose().popPose();
-            }
-            if (t > 140 && t < 168) {
-                int alpha = t < 156 ? (t - 140) * 16 : (168 - t) * 21;
-                g.fill(0, 0, width, height, Math.max(0, Math.min(255, alpha)) << 24);
-            }
-            if (t > 170) caption = "Телефон выпал. Он стоит над вами.";
-        } else if (type == 2) {
+        if (type == 2) {
             if (t > 50) caption = "Пробел: ЗАКРИЧАТЬ";
         } else if (type == 3) {
             if (t > 42 && t < 58) g.fill(0, 0, width, height, 0xFF000000); // моргнули
             if (t < 42) caption = "— ПОМОГИТЕ! ОН ЗДЕСЬ!";
-            else if (t < 110) caption = "Его уже нет...";
-            else if (t < 165) caption = "Житель: — Кто здесь? Там никого нет.";
-            else if (t < 215) caption = "Жительница: — Тебе показалось. Ты вся дрожишь.";
-            else caption = "Житель: — Иди поспи. Это всё усталость.";
-        } else {
-            g.fill(0, 0, width, height, Math.min(255, t * 6) << 24);
-            if (t > 50) caption = "Наверное, просто недосып. Просто померещилось...";
+            else if (t > 60) caption = "Его уже нет... Кто-то бежит из ближнего дома.";
+        } else if (type == 4) {
+            g.fill(0, 0, width, height, Math.min(255, t * 8) << 24);
+            caption = t < 60 ? "Вы долго ворочаетесь. Сон не идёт..." : "...и всё-таки засыпаете.";
+        } else if (type == 5) {
+            if (t > 78) g.fill(0, 0, width, height, t < 84 ? 0xFFB00000 : 0xFF000000);
         }
         g.drawCenteredString(mc.font, caption, width / 2, height - height / 18 - 4, 0xFFFFFF);
     }

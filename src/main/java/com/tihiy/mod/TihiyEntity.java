@@ -43,7 +43,7 @@ public class TihiyEntity extends Monster {
     public void setAnim(int anim) {
         entityData.set(ANIM, anim);
         if (anim == 1 || anim == 2 || anim == 4) setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_SWORD));
-        if (anim == 3 || anim == 5) setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_AXE));
+        if (anim == 3 || anim == 5 || anim == 6) setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_AXE));
     }
 
     /** Тик, с которого идёт анимация (на клиенте). */

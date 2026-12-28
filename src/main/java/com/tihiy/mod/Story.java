@@ -16,6 +16,12 @@ import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.npc.Villager;
+import net.minecraft.core.Rotations;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.level.block.BedBlock;
+import net.minecraftforge.event.entity.player.PlayerInteractEvent;
 import org.joml.Vector3f;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.sounds.SoundEvents;
@@ -40,7 +46,7 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 
 public class Story {
     public static final int HOUSE = 0, CHASE = 1, STALK = 2, TRAPPED = 3,
-            AFTER_TRAP = 4, VISIT = 5, TOGETHER = 6, MEET = 7, THREAT = 8, WAKE = 9;
+            AFTER_TRAP = 4, VISIT = 5, TOGETHER = 6, MEET = 7, THREAT = 8, WAKE = 9, HOME = 10, DREAM = 11, FRIEND = 12, RETURN = 13;
     private static final int SAFE_RADIUS = 32;
 
     public static CompoundTag data(Player p) {
@@ -87,6 +93,14 @@ public class Story {
             }));
         }
         root.then(gender);
+        LiteralArgumentBuilder<CommandSourceStack> talk = Commands.literal("talk");
+        for (String result : new String[]{"matvey", "go", "stay"}) {
+            talk.then(Commands.literal(result).executes(c -> {
+                talked(c.getSource().getPlayerOrException(), result);
+                return 1;
+            }));
+        }
+        root.then(talk);
         root.then(Commands.literal("scream").executes(c -> {
             scream(c.getSource().getPlayerOrException());
             return 1;
@@ -216,9 +230,17 @@ public class Story {
         boolean prologue = d.getBoolean("prologue");
         String goal;
         long target = village;
-        boolean gloom = prologue && stage != THREAT && stage != WAKE;
-        if (!prologue) {
-            goal = "Осмотреться в деревне";
+        boolean gloom = prologue;
+        if (stage == HOME) {
+            goal = "Идти домой и лечь в кровать";
+            target = Prologue.homeBed(BlockPos.of(village)).asLong();
+        } else if (stage == FRIEND) {
+            goal = "Поговорить с Лёвой";
+        } else if (stage == RETURN) {
+            goal = "Забрать телефон из заброшки";
+            target = house;
+        } else if (!prologue) {
+            goal = "Жить дальше. Не ходить в лес одному";
         } else if (stage == CHASE) {
             goal = "Бежать в деревню!";
         } else {
@@ -262,6 +284,10 @@ public class Story {
             if (n >= 220) scream(p);
         } else if (stage == WAKE) {
             wake(p, d, t);
+        } else if (stage == DREAM) {
+            dream(p, d, t);
+        } else if (stage == RETURN) {
+            returning(p, d);
         } else if (stage == STALK && p.tickCount % 600 == 0 && !inVillage(p, d)) {
             if (p.level().getGameTime() - d.getLong("since") > 24000) {
                 trap(p);
@@ -321,42 +347,48 @@ public class Story {
             level.playSound(null, t.blockPosition(), SoundEvents.PLAYER_ATTACK_SWEEP, SoundSource.HOSTILE, 1, 0.6F);
         } else if (n == 60) {
             t.setAnim(2);
-        } else if (n == 70) {
+            face(t, t.getX(), t.getZ() - 3);
+        } else if (n > 60 && n <= 90) { // поворачивается только голова
+            float to = (float) Math.toDegrees(Math.atan2(p.getZ() - t.getZ(), p.getX() - t.getX())) - 90;
+            t.setYHeadRot(t.getYHeadRot() + Mth.wrapDegrees(to - t.getYHeadRot()) * 0.12F);
+        } else if (n == 100) { // встаёт лицом к вам
+            t.setAnim(0);
             face(t, p.getX(), p.getZ());
-        } else if (n == 90) {
+        } else if (n == 112) {
             t.setAnim(4);
-        } else if (n == 108) { // нож остаётся в полу
-            t.setItemSlot(EquipmentSlot.MAINHAND, ItemStack.EMPTY);
+        } else if (n == 130) {
             level.setBlock(o.offset(89, 5, -5), Furniture.KNIFE.get().defaultBlockState(), 2);
             level.playSound(null, t.blockPosition(), SoundEvents.TRIDENT_HIT_GROUND, SoundSource.HOSTILE, 1.5F, 0.8F);
-        } else if (n == 125) {
+        } else if (n == 140) {
             t.setAnim(5);
-        } else if (n > 130 && n <= 142) {
-            double step = Math.max(0.9, len - (len - 0.9) / (143 - n));
-            t.teleportTo(p.getX() + dx * step, p.getY(), p.getZ() + dz * step);
-            face(t, p.getX(), p.getZ());
-            if (n == 138) dropPhone(p);
-        } else if (n == 156) {
-            p.setForcedPose(Pose.SWIMMING);
-            t.teleportTo(p.getX() + dx * 2, p.getY(), p.getZ() + dz * 2);
-        } else if (n >= 210) {
-            p.setForcedPose(null);
+            dropPhone(p, d);
+        } else if (n >= 160) {
             next(d, CHASE);
-            // небольшая фора: он ещё стоит, а вы уже у двери
-            t.teleportTo(o.getX() + 88.5, o.getY() + 5, o.getZ() - 4.5);
         }
+        if (n > 140) flyPhone(p, d, (n - 140) / 20F);
     }
 
-    private static void dropPhone(ServerPlayer p) {
+    /** Телефон выскальзывает из руки, крутится и падает на пол. */
+    private static void dropPhone(ServerPlayer p, CompoundTag d) {
         for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
             if (p.getInventory().getItem(i).is(TihiyMod.PHONE.get())) p.getInventory().setItem(i, ItemStack.EMPTY);
         }
-        ItemEntity phone = new ItemEntity(p.serverLevel(), p.getX(), p.getEyeY() - 0.2, p.getZ(),
-                new ItemStack(TihiyMod.PHONE.get()));
-        phone.setDeltaMovement(0.18, 0.25, 0.05);
-        phone.setNeverPickUp();
-        p.serverLevel().addFreshEntity(phone);
+        ArmorStand stand = EntityType.ARMOR_STAND.create(p.serverLevel());
+        stand.moveTo(p.getX(), p.getY(), p.getZ() - 0.8, 0, 0);
+        stand.setInvisible(true);
+        stand.setNoGravity(true);
+        stand.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(TihiyMod.PHONE.get()));
+        p.serverLevel().addFreshEntity(stand);
+        d.putUUID("phone", stand.getUUID());
         p.playNotifySound(SoundEvents.ITEM_FRAME_BREAK, SoundSource.PLAYERS, 1, 0.7F);
+    }
+
+    private static void flyPhone(ServerPlayer p, CompoundTag d, float k) {
+        if (!d.hasUUID("phone") || !(p.serverLevel().getEntity(d.getUUID("phone")) instanceof ArmorStand stand)) return;
+        BlockPos o = Prologue.ORIGIN;
+        double y = o.getY() + 5 + 0.3 + 1.4 * k - 2.4 * k * k;
+        stand.teleportTo(p.getX() + 0.9 * k, Math.max(o.getY() + 3.9, y), p.getZ() - 0.8 - k);
+        stand.setRightArmPose(new Rotations(k * 720, k * 300, 0));
     }
 
     private static void chase(ServerPlayer p, CompoundTag d, TihiyEntity t) {
@@ -392,7 +424,6 @@ public class Story {
     /** Утро. Он стоит у края деревни и проводит топором по горлу. */
     private static void threat(ServerPlayer p, CompoundTag d) {
         ServerLevel level = p.serverLevel();
-        level.setDayTime(500);
         BlockPos village = BlockPos.of(d.getLong("village"));
         Vec3 out = new Vec3(p.getX() - village.getX(), 0, p.getZ() - village.getZ()).normalize().scale(10);
         int x = (int) Math.floor(p.getX() + out.x), z = (int) Math.floor(p.getZ() + out.z);
@@ -412,37 +443,118 @@ public class Story {
         Net.scene(p, 3);
     }
 
-    /** Жители сбегаются, его уже нет, вы ложитесь спать. */
+    private static Villager person(ServerPlayer p, int number) {
+        for (Villager v : p.serverLevel().getEntitiesOfClass(Villager.class, p.getBoundingBox().inflate(70))) {
+            if (v.getTags().contains("tihiy_" + number)) return v;
+        }
+        return null;
+    }
+
+    /** Прибегает Матвей, его уже нет. */
     private static void wake(ServerPlayer p, CompoundTag d, TihiyEntity t) {
         int n = d.getInt("scene") + 1;
         d.putInt("scene", n);
-        ServerLevel level = p.serverLevel();
-        var people = level.getEntitiesOfClass(Villager.class, p.getBoundingBox().inflate(50));
-        if (n < 110 && n % 10 == 1) {
-            for (Villager v : people) v.getNavigation().moveTo(p, 0.8);
-        }
+        Villager v = person(p, 1);
+        if (n == 1 && v != null) v.teleportTo(p.getX() + 7, p.getY(), p.getZ() + 3);
+        if (v != null && n < 100 && n % 10 == 1) v.getNavigation().moveTo(p, 0.9);
         if (n == 50 && t != null) {
             t.discard();
             d.remove("tihiy");
         }
-        if (n >= 110 && n % 20 == 0) {
-            for (Villager v : people) {
-                face(v, p.getX(), p.getZ());
-                v.setUnhappyCounter(40); // качают головой
-                level.playSound(null, v.blockPosition(), SoundEvents.VILLAGER_NO, SoundSource.NEUTRAL, 0.6F, 1);
-            }
+        if (n == 100) {
+            if (v != null) face(v, p.getX(), p.getZ());
+            Net.dialog(p, 1, d.getString("gender").equals("male"));
         }
-        if (n == 260) Net.scene(p, 4);
-        if (n >= 370) {
+    }
+
+    private static void talked(ServerPlayer p, String result) {
+        CompoundTag d = data(p);
+        int stage = d.getInt("stage");
+        if (result.equals("matvey") && stage == WAKE) {
+            Villager v = person(p, 1);
+            if (v != null) v.setUnhappyCounter(60);
+            p.sendSystemMessage(text("Матвей: Шум поднимать не будем. Иди домой и поспи."));
+            next(d, HOME);
+        } else if (stage == FRIEND && result.equals("go")) {
+            p.sendSystemMessage(text("Лёва: Пойдём. Я с тобой, держись рядом."));
+            next(d, RETURN);
+            BlockPos o = Prologue.ORIGIN;
+            ItemEntity phone = new ItemEntity(p.serverLevel(), o.getX() + 88.5, o.getY() + 5.2, o.getZ() + 0.5,
+                    new ItemStack(TihiyMod.PHONE.get()), 0, 0, 0);
+            phone.setUnlimitedLifetime();
+            p.serverLevel().addFreshEntity(phone);
+        } else if (stage == FRIEND && result.equals("stay")) {
+            p.sendSystemMessage(text("Лёва: Ладно. Но ночью запрись."));
+            p.sendSystemMessage(text("Вечером у вашей двери кто-то оставил ваш телефон."));
+            p.getInventory().add(new ItemStack(TihiyMod.PHONE.get()));
+            p.serverLevel().setDayTime(13500);
             next(d, STALK);
-            d.putBoolean("prologue", false);
-            d.putLong("since", level.getGameTime());
+            d.putLong("since", p.level().getGameTime());
+        }
+    }
+
+    private static void returning(ServerPlayer p, CompoundTag d) {
+        Villager lev = person(p, 0);
+        if (lev != null && p.tickCount % 20 == 0) {
+            if (lev.distanceToSqr(p) > 400) lev.teleportTo(p.getX() + 1, p.getY(), p.getZ() + 1);
+            else if (lev.distanceToSqr(p) > 9) lev.getNavigation().moveTo(p, 0.8);
+        }
+        if (p.getInventory().contains(new ItemStack(TihiyMod.PHONE.get()))) {
+            p.sendSystemMessage(text("Телефон у вас. На экране новый снимок: вы, спящие в своей кровати."));
+            next(d, STALK);
+            d.putLong("since", p.level().getGameTime());
+        }
+    }
+
+    @SubscribeEvent
+    public static void useBed(PlayerInteractEvent.RightClickBlock event) {
+        if (!(event.getEntity() instanceof ServerPlayer p) || data(p).getInt("stage") != HOME) return;
+        if (!(event.getLevel().getBlockState(event.getPos()).getBlock() instanceof BedBlock)) return;
+        event.setCanceled(true);
+        next(data(p), DREAM);
+        Net.scene(p, 4);
+    }
+
+    @SubscribeEvent
+    public static void talk(PlayerInteractEvent.EntityInteract event) {
+        if (event.getHand() != InteractionHand.MAIN_HAND || !(event.getTarget() instanceof Villager v)) return;
+        if (!v.getTags().contains("tihiy_0")) return;
+        if (event.getEntity() instanceof ServerPlayer p && data(p).getInt("stage") == FRIEND) {
+            event.setCanceled(true);
+            face(v, p.getX(), p.getZ());
+            Net.dialog(p, 0, data(p).getString("gender").equals("male"));
+        }
+    }
+
+    /** Не спится, потом сон: он стоит над вами с топором. */
+    private static void dream(ServerPlayer p, CompoundTag d, TihiyEntity t) {
+        int n = d.getInt("scene") + 1;
+        d.putInt("scene", n);
+        ServerLevel level = p.serverLevel();
+        if (n == 120) {
+            BlockPos room = Prologue.dreamRoom(level);
+            p.teleportTo(level, room.getX() + 0.5, room.getY(), room.getZ() + 0.5, 180, -40);
+            p.setForcedPose(Pose.SWIMMING);
+            TihiyEntity k = place(p, room.north(2));
+            k.setNoAi(true);
+            k.setAnim(6);
+            face(k, p.getX(), p.getZ());
+            Net.scene(p, 5);
+        } else if (n == 195) {
+            level.playSound(null, p.blockPosition(), SoundEvents.PLAYER_ATTACK_CRIT, SoundSource.HOSTILE, 2, 0.5F);
+        } else if (n == 215) {
+            if (t != null) t.discard();
+            d.remove("tihiy");
+            p.setForcedPose(null);
+            BlockPos bed = Prologue.homeBed(BlockPos.of(d.getLong("village")));
+            p.teleportTo(level, bed.getX() + 1.5, bed.getY(), bed.getZ() + 0.5, 90, 10);
             level.setDayTime(1000);
             level.getGameRules().getRule(GameRules.RULE_DAYLIGHT).set(true, level.getServer());
             level.getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(true, level.getServer());
             p.setGameMode(GameType.SURVIVAL);
-            p.getInventory().add(new ItemStack(Items.TORCH, 16));
-            p.getInventory().add(new ItemStack(Items.BREAD, 8));
+            d.putBoolean("prologue", false);
+            next(d, FRIEND);
+            p.sendSystemMessage(text("Это был сон. Просто сон..."));
         }
     }
 

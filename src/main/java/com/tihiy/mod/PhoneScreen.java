@@ -26,6 +26,7 @@ public class PhoneScreen extends Screen {
         if (app == 0) {
             add(x, y, "Камера", () -> {
                 ClientEvents.camera = !ClientEvents.camera;
+                if (minecraft.player.getInventory().selected >= 0) selectPhone();
                 onClose();
             });
             add(x, y + 26, "Музыка", () -> open(1));
@@ -37,8 +38,17 @@ public class PhoneScreen extends Screen {
             add(x, y + 78, "Выключить", this::stop);
             add(x, y + 104, "Назад", () -> open(0));
         } else {
-            add(x, y + 78, "Дальше", () -> photo = (photo + 1) % 3);
+            add(x, y + 78, "Дальше", () -> photo = (photo + 1) % (3 + ClientEvents.shots.size()));
             add(x, y + 104, "Назад", () -> open(0));
+        }
+    }
+
+    /** Берём телефон в руку. */
+    private void selectPhone() {
+        for (int i = 0; i < 9; i++) {
+            if (minecraft.player.getInventory().getItem(i).is(TihiyMod.PHONE.get())) {
+                minecraft.player.getInventory().selected = i;
+            }
         }
     }
 
@@ -68,8 +78,16 @@ public class PhoneScreen extends Screen {
         g.fill(left, top, left + 136, top + 176, 0xFF1D2733);
         g.drawCenteredString(font, app == 1 ? "Музыка" : app == 2 ? "Галерея" : "23:58",
                 width / 2, top + 10, 0xFFFFFF);
+        if (app == 0) {
+            g.blit(new ResourceLocation(TihiyMod.ID, "textures/gui/wallpaper.png"),
+                    left, top, 136, 176, 0, 0, 68, 88, 68, 88);
+            g.drawCenteredString(font, "23:58", width / 2, top + 10, 0xFFFFFF);
+        }
         if (app == 2) {
-            g.blit(new ResourceLocation(TihiyMod.ID, "textures/gui/photo" + photo + ".png"),
+            ResourceLocation picture = photo < 3
+                    ? new ResourceLocation(TihiyMod.ID, "textures/gui/photo" + photo + ".png")
+                    : ClientEvents.shots.get(photo - 3);
+            g.blit(picture,
                     width / 2 - 56, height / 2 - 55, 112, 74, 0, 0, 96, 64, 96, 64);
         }
         super.render(g, mouseX, mouseY, partialTick);

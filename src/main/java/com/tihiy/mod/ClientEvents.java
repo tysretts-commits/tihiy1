@@ -37,7 +37,35 @@ public class ClientEvents {
         }
     }
 
-    static boolean camera = true;
+    static boolean camera;
+    static boolean shoot;
+    static final java.util.List<net.minecraft.resources.ResourceLocation> shots = new java.util.ArrayList<>();
+
+    @SubscribeEvent
+    public static void click(net.minecraftforge.client.event.InputEvent.InteractionKeyMappingTriggered event) {
+        if (!camera || !event.isAttack() || Minecraft.getInstance().player == null
+                || !Minecraft.getInstance().player.getMainHandItem().is(TihiyMod.PHONE.get())) return;
+        event.setCanceled(true);
+        event.setSwingHand(false);
+        shoot = true;
+    }
+
+    /** Снимок берётся до того, как поверх нарисуется интерфейс. */
+    @SubscribeEvent
+    public static void capture(net.minecraftforge.client.event.RenderLevelStageEvent event) {
+        if (!shoot || event.getStage() != net.minecraftforge.client.event.RenderLevelStageEvent.Stage.AFTER_LEVEL) return;
+        shoot = false;
+        Minecraft mc = Minecraft.getInstance();
+        com.mojang.blaze3d.platform.NativeImage image =
+                net.minecraft.client.Screenshot.takeScreenshot(mc.getMainRenderTarget());
+        int w = image.getWidth(), h = image.getHeight();
+        com.mojang.blaze3d.platform.NativeImage small = new com.mojang.blaze3d.platform.NativeImage(96, 64, false);
+        image.resizeSubRectTo(0, 0, w, h, small);
+        image.close();
+        shots.add(mc.getTextureManager().register("tihiy_shot",
+                new net.minecraft.client.renderer.texture.DynamicTexture(small)));
+        mc.player.playSound(net.minecraft.sounds.SoundEvents.UI_BUTTON_CLICK.value(), 1, 2);
+    }
 
     private static boolean gloomy() {
         return ClientHud.gloom();
@@ -67,7 +95,7 @@ public class ClientEvents {
     public static void startScene(int newType) {
         type = newType;
         time = 0;
-        scene = newType == 1 ? 210 : newType == 2 ? 240 : newType == 3 ? 260 : 110;
+        scene = newType == 1 ? 160 : newType == 2 ? 240 : newType == 3 ? 100 : newType == 4 ? 120 : 95;
     }
 
     @SubscribeEvent
@@ -76,15 +104,19 @@ public class ClientEvents {
         if (event.phase != TickEvent.Phase.END || scene <= 0 || mc.isPaused() || mc.player == null) return;
         scene--;
         time++;
-        if (type == 1) {
-            if (time == 156) mc.player.setForcedPose(Pose.SWIMMING);
-            if (scene == 0) mc.player.setForcedPose(null);
+        if (type == 5) {
+            mc.player.setForcedPose(scene == 0 ? null : Pose.SWIMMING);
         }
         if (type == 2 && time > 50 && time % 5 == 0 && mc.options.keyJump.isDown()) {
             mc.player.connection.sendCommand("tihiy scream");
             scene = 0;
         }
         if (type == 4 || (type == 3 && time > 55)) return;
+        // телефон падает: камера провожает его взглядом
+        if (type == 1 && time > 141) {
+            mc.player.setXRot(mc.player.getXRot() + (55 - mc.player.getXRot()) * 0.15F);
+            if (time < 155) return;
+        }
         // камера всё время на нём
         for (Entity e : mc.level.entitiesForRendering()) {
             if (!(e instanceof TihiyEntity)) continue;
@@ -99,7 +131,7 @@ public class ClientEvents {
 
     @SubscribeEvent
     public static void shake(ViewportEvent.ComputeCameraAngles event) {
-        if (scene <= 0 || type != 1 || time < 130 || time > 165) return;
+        if (scene <= 0 || type != 5 || time < 74 || time > 90) return;
         event.setRoll(event.getRoll() + (float) Math.sin((time + event.getPartialTick()) * 2.4) * 6);
     }
 
@@ -133,6 +165,7 @@ public class ClientEvents {
     @SubscribeEvent
     public static void leave(ClientPlayerNetworkEvent.LoggingOut event) {
         ClientHud.clear();
+        camera = false;
         scene = 0;
         if (event.getPlayer() != null) event.getPlayer().setForcedPose(null);
     }

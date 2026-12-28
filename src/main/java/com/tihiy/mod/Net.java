@@ -40,6 +40,14 @@ public class Net {
                             () -> () -> IntroScreen.open(msg.male(), msg.morning())));
                     ctx.get().setPacketHandled(true);
                 });
+        CHANNEL.registerMessage(4, Dialog.class,
+                (msg, buf) -> { buf.writeInt(msg.who()); buf.writeBoolean(msg.male()); },
+                buf -> new Dialog(buf.readInt(), buf.readBoolean()),
+                (msg, ctx) -> {
+                    ctx.get().enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
+                            () -> () -> DialogScreen.open(msg.who(), msg.male())));
+                    ctx.get().setPacketHandled(true);
+                });
         CHANNEL.registerMessage(3, Scene.class,
                 (msg, buf) -> buf.writeInt(msg.type()),
                 buf -> new Scene(buf.readInt()),
@@ -55,6 +63,12 @@ public class Net {
     public record Intro(boolean male, boolean morning) {}
 
     public record Scene(int type) {}
+
+    public record Dialog(int who, boolean male) {}
+
+    public static void dialog(ServerPlayer player, int who, boolean male) {
+        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new Dialog(who, male));
+    }
 
     public static void scene(ServerPlayer player, int type) {
         CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new Scene(type));

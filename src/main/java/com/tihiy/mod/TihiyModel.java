@@ -38,6 +38,13 @@ public class TihiyModel extends PlayerModel<TihiyEntity> {
             float down = Mth.clamp((t - 14) / 4F, 0, 1);
             rightArm.xRot = -3.0F * up + 2.3F * down;
             head.xRot = 0.5F * down;
+        } else if (anim == 6) {     // долгий замах и удар
+            float up = Mth.clamp(t / 60F, 0, 1);
+            float down = Mth.clamp((t - 75) / 4F, 0, 1);
+            rightArm.xRot = -3.1F * up + 2.5F * down;
+            leftArm.xRot = -2.9F * up + 2.3F * down;
+            head.xRot = 0.6F;
+            body.xRot = 0.35F * down;
         } else if (anim == 5) {     // бежит с поднятым топором
             rightArm.xRot = -2.6F + Mth.sin(age * 0.7F) * 0.3F;
             leftArm.xRot = -1.2F - Mth.sin(age * 0.7F) * 0.5F;
