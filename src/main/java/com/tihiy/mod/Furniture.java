@@ -32,11 +32,6 @@ public class Furniture {
     public static final RegistryObject<Block> FOOTPRINTS = decal("footprints");
     public static final RegistryObject<Block> BLOOD = decal("blood");
 
-    public static final RegistryObject<Block> LEGS = piece("legs", 4, "Не трогать. Нужно уходить.");
-    public static final RegistryObject<Block> KNIFE = piece("knife", 13, "Нож вбит в пол по самую рукоять.");
-
-    public static final RegistryObject<Block> HEAD = piece("head", 8, "Не смотреть. Нужно уходить.");
-
     private static RegistryObject<Block> piece(String name, int height, String text) {
         return BLOCKS.register(name, () -> new Piece(height, text,
                 BlockBehaviour.Properties.of().strength(2).noOcclusion()));
