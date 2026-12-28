@@ -1,0 +1,275 @@
+package com.tihiy.mod;
+
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.ClickEvent;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.event.RegisterCommandsEvent;
+import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.event.entity.player.PlayerEvent;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+
+public class Story {
+    public static final int HOUSE = 0, CHASE = 1, STALK = 2, TRAPPED = 3,
+            AFTER_TRAP = 4, VISIT = 5, TOGETHER = 6;
+    private static final int SAFE_RADIUS = 32;
+
+    public static CompoundTag data(Player p) {
+        CompoundTag root = p.getPersistentData();
+        CompoundTag kept = root.getCompound(Player.PERSISTED_NBT_TAG);
+        root.put(Player.PERSISTED_NBT_TAG, kept);
+        CompoundTag d = kept.getCompound("tihiy_story");
+        kept.put("tihiy_story", d);
+        return d;
+    }
+
+    public static Component text(String s) {
+        return Component.literal(s);
+    }
+
+    private static String g(ServerPlayer p, String female, String male) {
+        return data(p).getString("gender").equals("male") ? male : female;
+    }
+
+    public static boolean inVillage(ServerPlayer p, CompoundTag d) {
+        if (!d.contains("village") || p.level().dimension() != Level.OVERWORLD) return false;
+        BlockPos v = BlockPos.of(d.getLong("village"));
+        double dx = p.getX() - v.getX(), dz = p.getZ() - v.getZ();
+        return dx * dx + dz * dz < SAFE_RADIUS * SAFE_RADIUS;
+    }
+
+    @SubscribeEvent
+    public static void login(PlayerEvent.PlayerLoggedInEvent event) {
+        if (event.getEntity() instanceof ServerPlayer p && !data(p).contains("gender")) {
+            Net.openGender(p);
+        }
+    }
+
+    @SubscribeEvent
+    public static void commands(RegisterCommandsEvent event) {
+        LiteralArgumentBuilder<CommandSourceStack> root = Commands.literal("tihiy");
+        LiteralArgumentBuilder<CommandSourceStack> gender = Commands.literal("gender");
+        for (String value : new String[]{"female", "male"}) {
+            gender.then(Commands.literal(value).executes(c -> {
+                data(c.getSource().getPlayerOrException()).putString("gender", value);
+                return 1;
+            }));
+        }
+        root.then(gender);
+        root.then(Commands.literal("start").executes(c -> {
+            start(c.getSource().getPlayerOrException());
+            return 1;
+        }));
+        root.then(Commands.literal("trap").requires(s -> s.hasPermission(2)).executes(c -> {
+            trap(c.getSource().getPlayerOrException());
+            return 1;
+        }));
+        root.then(Commands.literal("night").requires(s -> s.hasPermission(2)).executes(c -> {
+            visit(c.getSource().getPlayerOrException());
+            return 1;
+        }));
+        LiteralArgumentBuilder<CommandSourceStack> answer = Commands.literal("answer");
+        for (int i = 1; i <= 3; i++) {
+            int choice = i;
+            answer.then(Commands.literal(String.valueOf(i)).executes(c -> {
+                answer(c.getSource().getPlayerOrException(), choice);
+                return 1;
+            }));
+        }
+        root.then(answer);
+        event.getDispatcher().register(root);
+    }
+
+    private static TihiyEntity find(ServerPlayer p) {
+        CompoundTag d = data(p);
+        if (!d.hasUUID("tihiy")) return null;
+        Entity e = p.serverLevel().getEntity(d.getUUID("tihiy"));
+        return e instanceof TihiyEntity t && t.isAlive() ? t : null;
+    }
+
+    private static TihiyEntity place(ServerPlayer p, BlockPos pos) {
+        TihiyEntity t = find(p);
+        if (t == null) {
+            t = TihiyMod.TIHIY.get().create(p.serverLevel());
+            t.setOwner(p.getUUID());
+            t.moveTo(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5, 0, 0);
+            p.serverLevel().addFreshEntity(t);
+            data(p).putUUID("tihiy", t.getUUID());
+        } else {
+            t.teleportTo(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5);
+        }
+        t.setNoAi(false);
+        return t;
+    }
+
+    private static BlockPos ground(ServerLevel level, int x, int z) {
+        level.getChunk(x >> 4, z >> 4);
+        return new BlockPos(x, level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z), z);
+    }
+
+    private static BlockPos near(ServerPlayer p, int distance) {
+        Vec3 look = p.getLookAngle().multiply(1, 0, 1).normalize();
+        return ground(p.serverLevel(),
+                (int) Math.floor(p.getX() - look.x * distance),
+                (int) Math.floor(p.getZ() - look.z * distance));
+    }
+
+    private static void start(ServerPlayer p) {
+        if (p.level().dimension() != Level.OVERWORLD) return;
+        CompoundTag d = data(p);
+        TihiyEntity old = find(p);
+        if (old != null) old.discard();
+        d.remove("tihiy");
+        d.putInt("stage", HOUSE);
+        d.putInt("love", 0);
+        d.putBoolean("hate", false);
+        d.putLong("village", p.blockPosition().asLong());
+
+        ServerLevel level = p.serverLevel();
+        BlockPos base = ground(level, p.getBlockX() + 60, p.getBlockZ());
+        for (int x = -4; x <= 4; x++) {
+            for (int z = -4; z <= 4; z++) {
+                for (int y = -1; y <= 4; y++) {
+                    boolean wall = Math.abs(x) == 4 || Math.abs(z) == 4;
+                    boolean door = x == -4 && z == 0 && y < 2 && y >= 0;
+                    var block = Blocks.AIR.defaultBlockState();
+                    if (y == -1) block = Blocks.SPRUCE_PLANKS.defaultBlockState();
+                    else if (y == 4) block = Blocks.DARK_OAK_PLANKS.defaultBlockState();
+                    else if (wall && !door) block = Blocks.MOSSY_COBBLESTONE.defaultBlockState();
+                    else if (y == 3 && Math.abs(x) == 3 && Math.abs(z) == 3) block = Blocks.COBWEB.defaultBlockState();
+                    level.setBlockAndUpdate(base.offset(x, y, z), block);
+                }
+            }
+        }
+        place(p, base.offset(2, 0, 0));
+        p.sendSystemMessage(text("Говорят, в заброшенном доме к востоку кто-то есть... (X: "
+                + base.getX() + ", Z: " + base.getZ() + ")"));
+    }
+
+    @SubscribeEvent
+    public static void tick(TickEvent.PlayerTickEvent event) {
+        if (event.phase != TickEvent.Phase.END || !(event.player instanceof ServerPlayer p)) return;
+        CompoundTag d = data(p);
+        if (!d.contains("village") || p.level().dimension() != Level.OVERWORLD || !p.isAlive()) return;
+        int stage = d.getInt("stage");
+        TihiyEntity t = find(p);
+
+        if (stage == HOUSE && t != null && p.distanceToSqr(t) < 36 && p.hasLineOfSight(t)) {
+            d.putInt("stage", CHASE);
+            p.sendSystemMessage(text("Ваши взгляды встретились. БЕГИТЕ В ДЕРЕВНЮ!"));
+        } else if (stage == CHASE) {
+            if (inVillage(p, d)) {
+                d.putInt("stage", STALK);
+                d.putLong("since", p.level().getGameTime());
+                p.sendSystemMessage(text("Вы " + g(p, "добежала", "добежал") + ". Пока что он не подойдёт."));
+            } else if (p.tickCount % 10 == 0) {
+                guide(p, BlockPos.of(d.getLong("village")));
+            }
+        } else if (stage == STALK && p.tickCount % 600 == 0 && !inVillage(p, d)) {
+            if (p.level().getGameTime() - d.getLong("since") > 24000) {
+                trap(p);
+            } else if (t == null || p.distanceToSqr(t) > 40 * 40) {
+                place(p, near(p, 24));
+                p.sendSystemMessage(text("Где-то позади хрустнула ветка."));
+            }
+        }
+
+        if (p.isSleeping() && p.getSleepTimer() > 60
+                && (stage == AFTER_TRAP && (d.getInt("love") > 0 || d.getBoolean("hate")))) {
+            p.stopSleepInBed(true, true);
+            visit(p);
+        }
+    }
+
+    private static void guide(ServerPlayer p, BlockPos village) {
+        Vec3 to = new Vec3(village.getX() - p.getX(), 0, village.getZ() - p.getZ());
+        Vec3 dir = to.normalize();
+        for (int i = 2; i <= 8; i += 2) {
+            p.serverLevel().sendParticles(p, ParticleTypes.END_ROD, true,
+                    p.getX() + dir.x * i, p.getY() + 1, p.getZ() + dir.z * i, 2, 0, 0, 0, 0);
+        }
+        p.displayClientMessage(text("До деревни: " + (int) to.length() + " бл."), true);
+    }
+
+    private static void trap(ServerPlayer p) {
+        BlockPos pos = near(p, -10);
+        TihiyEntity t = place(p, pos);
+        t.setNoAi(true);
+        t.setTarget(null);
+        data(p).putInt("stage", TRAPPED);
+        p.sendSystemMessage(text("Впереди лязгнул капкан. Тихий не может выбраться. "
+                + "ПКМ: спасти. Ударить: отомстить."));
+    }
+
+    public static void rescue(ServerPlayer p, TihiyEntity t) {
+        CompoundTag d = data(p);
+        d.putInt("stage", AFTER_TRAP);
+        d.putInt("love", 1);
+        t.setNoAi(false);
+        t.hearts();
+        t.teleportTo(t.getX() + 20, ground(p.serverLevel(), (int) t.getX() + 20, (int) t.getZ()).getY(), t.getZ());
+        p.sendSystemMessage(text("Он долго смотрит на вас и уходит."));
+    }
+
+    public static void onHit(ServerPlayer p, TihiyEntity t) {
+        CompoundTag d = data(p);
+        if (d.getInt("stage") == TRAPPED) {
+            d.putBoolean("hate", true);
+            d.putInt("love", 0);
+            d.putInt("stage", AFTER_TRAP);
+            t.setNoAi(false);
+            p.sendSystemMessage(text("Он вырывается. Теперь деревня вас не спасёт."));
+        } else if (d.getInt("love") > 0) {
+            d.putInt("love", Math.max(0, d.getInt("love") - 2));
+        }
+    }
+
+    private static MutableComponent option(int n, String label) {
+        return Component.literal("[" + label + "]").withStyle(s -> s.withClickEvent(
+                new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/tihiy answer " + n)));
+    }
+
+    private static void visit(ServerPlayer p) {
+        CompoundTag d = data(p);
+        place(p, p.blockPosition().east(2)).setNoAi(true);
+        d.putInt("stage", VISIT);
+        p.sendSystemMessage(text("Вы просыпаетесь. У кровати стоит Тихий с ножом. Откройте чат (T):"));
+        p.sendSystemMessage(option(1, "Закричать"));
+        p.sendSystemMessage(option(2, "З-зачем ты пришёл?.."));
+        p.sendSystemMessage(option(3, "Пошёл вон отсюда!"));
+    }
+
+    private static void answer(ServerPlayer p, int choice) {
+        CompoundTag d = data(p);
+        if (d.getInt("stage") != VISIT) return;
+        TihiyEntity t = find(p);
+        if (t != null) t.setNoAi(false);
+        if (choice == 2 && !d.getBoolean("hate")) {
+            d.putInt("stage", TOGETHER);
+            d.putInt("love", d.getInt("love") + 3);
+            if (t != null) t.hearts();
+            p.sendSystemMessage(text("Он опускает нож."));
+        } else if (d.getBoolean("hate")) {
+            d.putInt("stage", AFTER_TRAP);
+            p.sendSystemMessage(text("Он не слушает."));
+        } else {
+            d.putInt("stage", STALK);
+            d.putLong("since", p.level().getGameTime());
+            if (t != null) t.teleportTo(t.getX() + 30, t.getY() + 1, t.getZ());
+            p.sendSystemMessage(text("Он исчезает в темноте, затаив обиду."));
+        }
+    }
+}
