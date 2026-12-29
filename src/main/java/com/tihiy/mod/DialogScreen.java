@@ -22,7 +22,7 @@ public class DialogScreen extends Screen {
         super(Component.literal(who == 0 ? "Лёва" : "Матвей"));
         this.who = who;
         this.male = male;
-        line = who == 1 ? "Что случилось? Кто кричал?" : male ? "Привет. Ты чего такой?" : "Привет. Ты чего такая?";
+        line = who == 1 ? "Что случилось? Кто кричал? Анна: Господи, на тебе лица нет!" : male ? "Привет. Ты чего такой?" : "Привет. Ты чего такая?";
         build();
     }
 

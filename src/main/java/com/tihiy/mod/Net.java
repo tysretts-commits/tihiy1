@@ -24,11 +24,12 @@ public class Net {
                     ctx.get().setPacketHandled(true);
                 });
         CHANNEL.registerMessage(1, Hud.class,
-                (msg, buf) -> { buf.writeUtf(msg.goal()); buf.writeInt(msg.x()); buf.writeInt(msg.z()); },
-                buf -> new Hud(buf.readUtf(), buf.readInt(), buf.readInt()),
+                (msg, buf) -> { buf.writeUtf(msg.goal()); buf.writeLong(msg.target()); buf.writeLong(msg.house());
+                        buf.writeLong(msg.village()); buf.writeLong(msg.home()); buf.writeBoolean(msg.gloom()); },
+                buf -> new Hud(buf.readUtf(), buf.readLong(), buf.readLong(), buf.readLong(), buf.readLong(), buf.readBoolean()),
                 (msg, ctx) -> {
                     ctx.get().enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
-                            () -> () -> ClientHud.update(msg.goal(), msg.x(), msg.z())));
+                            () -> () -> ClientHud.update(msg)));
                     ctx.get().setPacketHandled(true);
                 });
         CHANNEL.registerMessage(2, Intro.class,
@@ -39,28 +40,42 @@ public class Net {
                             () -> () -> IntroScreen.open(msg.male(), msg.morning())));
                     ctx.get().setPacketHandled(true);
                 });
+        CHANNEL.registerMessage(4, Dialog.class,
+                (msg, buf) -> { buf.writeInt(msg.who()); buf.writeBoolean(msg.male()); },
+                buf -> new Dialog(buf.readInt(), buf.readBoolean()),
+                (msg, ctx) -> {
+                    ctx.get().enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
+                            () -> () -> DialogScreen.open(msg.who(), msg.male())));
+                    ctx.get().setPacketHandled(true);
+                });
         CHANNEL.registerMessage(3, Scene.class,
-                (msg, buf) -> buf.writeInt(msg.ticks()),
+                (msg, buf) -> buf.writeInt(msg.type()),
                 buf -> new Scene(buf.readInt()),
                 (msg, ctx) -> {
                     ctx.get().enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
-                            () -> () -> ClientEvents.startScene(msg.ticks())));
+                            () -> () -> ClientEvents.startScene(msg.type())));
                     ctx.get().setPacketHandled(true);
                 });
     }
 
-    public record Hud(String goal, int x, int z) {}
+    public record Hud(String goal, long target, long house, long village, long home, boolean gloom) {}
 
     public record Intro(boolean male, boolean morning) {}
 
-    public record Scene(int ticks) {}
+    public record Scene(int type) {}
 
-    public static void scene(ServerPlayer player, int ticks) {
-        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new Scene(ticks));
+    public record Dialog(int who, boolean male) {}
+
+    public static void dialog(ServerPlayer player, int who, boolean male) {
+        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new Dialog(who, male));
     }
 
-    public static void hud(ServerPlayer player, String goal, int x, int z) {
-        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new Hud(goal, x, z));
+    public static void scene(ServerPlayer player, int type) {
+        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new Scene(type));
+    }
+
+    public static void hud(ServerPlayer player, String goal, long target, long house, long village, long home, boolean gloom) {
+        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new Hud(goal, target, house, village, home, gloom));
     }
 
     public static void intro(ServerPlayer player, boolean male, boolean morning) {
